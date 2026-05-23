@@ -1,0 +1,18 @@
+{
+  "type": "object",
+  "required": ["id", "severity", "source", "timestamp"],
+  "properties": {
+    "id": {
+      "type": "string"
+    },
+    "severity": {
+      "type": "string"
+    },
+    "source": {
+      "type": "string"
+    },
+    "timestamp": {
+      "type": "string"
+    }
+  }
+}

@@ -1,0 +1,105 @@
+"""POST /api/routes/investigation/{incident_id}/action — Decision endpoint.
+
+Records immutable analyst decisions on incidents.
+
+Actions:
+* escalate   → marks incident as escalated
+* dismiss    → marks incident as closed
+* investigate → marks incident as under investigation
+"""
+
+from __future__ import annotations
+
+import logging
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from db.session import get_db
+from models.decision import Decision
+from models.incident import Incident
+from schemas.decision import DecisionCreate, DecisionResponse
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/api/routes", tags=["decisions"])
+
+# ── Valid transitions ──────────────────────────────────────────────────
+
+_INCIDENT_ACTION_MAP: dict[str, str] = {
+    "escalate": "escalated",
+    "dismiss": "closed",
+    "investigate": "under_investigation",
+}
+
+
+@router.post(
+    "/investigation/{incident_id}/action",
+    response_model=DecisionResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def record_decision(
+    incident_id: str,
+    decision: DecisionCreate,
+    db: AsyncSession = Depends(get_db),
+) -> DecisionResponse:
+    """Record an immutable analyst decision on an incident.
+
+    **Actions:**
+    * ``escalate`` — promote the incident for senior review
+    * ``dismiss`` — close the incident as non-threatening
+    * ``investigate`` — mark as actively worked
+
+    Once recorded, decisions are **append-only** and cannot be
+    modified or deleted.
+    """
+    # ── Validate incident exists ─────────────────────────────────────
+    stmt = select(Incident).where(Incident.id == incident_id)
+    result = await db.execute(stmt)
+    incident = result.scalar_one_or_none()
+
+    if not incident:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Incident {incident_id} not found",
+        )
+
+    # ── Validate action ──────────────────────────────────────────────
+    new_status = _INCIDENT_ACTION_MAP.get(decision.action)
+    if new_status is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Invalid action '{decision.action}'. Must be one of: escalate, dismiss, investigate",
+        )
+
+    # ── Record decision (immutable, append-only) ─────────────────────
+    dec = Decision(
+        incident_id=incident.id,
+        action=decision.action,
+        analyst_id=decision.analyst_id,
+        reason=decision.reason,
+    )
+    db.add(dec)
+
+    # ── Update incident status ───────────────────────────────────────
+    incident.status = new_status
+    await db.commit()
+    await db.refresh(dec)
+
+    logger.info(
+        "Decision recorded: incident=%s action=%s analyst=%s",
+        incident_id,
+        decision.action,
+        decision.analyst_id,
+    )
+
+    return DecisionResponse(
+        id=dec.id,
+        alert_id=dec.alert_id,
+        incident_id=dec.incident_id,
+        action=dec.action,
+        analyst_id=dec.analyst_id,
+        reason=dec.reason,
+        created_at=dec.created_at,
+    )

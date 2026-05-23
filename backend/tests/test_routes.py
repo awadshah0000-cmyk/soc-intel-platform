@@ -1,19 +1,9 @@
 """Integration tests for API routes — ingest + investigation."""
 
 import pytest
-import pytest_asyncio
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 
 from app.main import app
-
-
-@pytest_asyncio.fixture
-async def client():
-    transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as ac:
-        yield ac
-
-
 @pytest.mark.asyncio
 async def test_health_check(client: AsyncClient):
     """GET /health should return 200."""
@@ -162,3 +152,138 @@ async def test_ingest_deduplicates_entities(client: AsyncClient):
     assert body2["incident_id"] == body1["incident_id"]
     # But should NOT be a new incident
     assert body2["is_new_incident"] is False
+
+
+# ── Decision endpoint tests ────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_decision_dismiss(client: AsyncClient):
+    """POST /api/routes/investigation/{id}/action with dismiss."""
+    # First, ingest an alert to create an incident
+    ingest_payload = {"source": "generic", "event_type": "test", "severity": "low"}
+    ingest_resp = await client.post("/api/routes/ingest", json=ingest_payload)
+    assert ingest_resp.status_code == 201
+    incident_id = ingest_resp.json()["incident_id"]
+
+    # Dismiss the incident
+    decision_payload = {
+        "action": "dismiss",
+        "analyst_id": "analyst-01",
+        "reason": "False positive — benign scanning activity",
+    }
+    resp = await client.post(
+        f"/api/routes/investigation/{incident_id}/action",
+        json=decision_payload,
+    )
+    assert resp.status_code == 201
+    body = resp.json()
+
+    assert body["action"] == "dismiss"
+    assert body["analyst_id"] == "analyst-01"
+    assert body["reason"] == "False positive — benign scanning activity"
+    assert body["incident_id"] == incident_id
+    assert "created_at" in body
+
+    # Verify incident status changed to closed
+    inv_resp = await client.get(f"/api/routes/investigation/{incident_id}")
+    assert inv_resp.status_code == 200
+    assert inv_resp.json()["status"] == "closed"
+
+    # Verify decision appears in investigation
+    decisions = inv_resp.json()["decisions"]
+    assert len(decisions) >= 1
+    assert decisions[-1]["action"] == "dismiss"
+
+
+@pytest.mark.asyncio
+async def test_decision_escalate(client: AsyncClient):
+    """POST /api/routes/investigation/{id}/action with escalate."""
+    ingest_payload = {"source": "wazuh", "event_type": "malware", "severity": "critical"}
+    ingest_resp = await client.post("/api/routes/ingest", json=ingest_payload)
+    assert ingest_resp.status_code == 201
+    incident_id = ingest_resp.json()["incident_id"]
+
+    resp = await client.post(
+        f"/api/routes/investigation/{incident_id}/action",
+        json={"action": "escalate", "analyst_id": "analyst-02"},
+    )
+    assert resp.status_code == 201
+    assert resp.json()["action"] == "escalate"
+
+    # Verify incident status changed
+    inv_resp = await client.get(f"/api/routes/investigation/{incident_id}")
+    assert inv_resp.json()["status"] == "escalated"
+
+
+@pytest.mark.asyncio
+async def test_decision_investigate(client: AsyncClient):
+    """POST /api/routes/investigation/{id}/action with investigate."""
+    ingest_payload = {"source": "splunk", "event_type": "anomaly", "severity": "medium"}
+    ingest_resp = await client.post("/api/routes/ingest", json=ingest_payload)
+    assert ingest_resp.status_code == 201
+    incident_id = ingest_resp.json()["incident_id"]
+
+    resp = await client.post(
+        f"/api/routes/investigation/{incident_id}/action",
+        json={"action": "investigate", "analyst_id": "analyst-03", "reason": "Investigating unusual outbound traffic"},
+    )
+    assert resp.status_code == 201
+    assert resp.json()["action"] == "investigate"
+
+    inv_resp = await client.get(f"/api/routes/investigation/{incident_id}")
+    assert inv_resp.json()["status"] == "under_investigation"
+
+
+@pytest.mark.asyncio
+async def test_decision_invalid_action(client: AsyncClient):
+    """POST /api/routes/investigation/{id}/action with invalid action."""
+    ingest_payload = {"source": "generic", "event_type": "test", "severity": "low"}
+    ingest_resp = await client.post("/api/routes/ingest", json=ingest_payload)
+    assert ingest_resp.status_code == 201
+    incident_id = ingest_resp.json()["incident_id"]
+
+    resp = await client.post(
+        f"/api/routes/investigation/{incident_id}/action",
+        json={"action": "delete", "analyst_id": "analyst-01"},
+    )
+    assert resp.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_decision_incident_not_found(client: AsyncClient):
+    """POST /api/routes/investigation/{id}/action for non-existent incident."""
+    resp = await client.post(
+        "/api/routes/investigation/non-existent-id/action",
+        json={"action": "dismiss", "analyst_id": "analyst-01"},
+    )
+    assert resp.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_decision_immutable_append_only(client: AsyncClient):
+    """Decisions are append-only — multiple decisions accumulate."""
+    ingest_payload = {"source": "generic", "event_type": "test", "severity": "low"}
+    ingest_resp = await client.post("/api/routes/ingest", json=ingest_payload)
+    assert ingest_resp.status_code == 201
+    incident_id = ingest_resp.json()["incident_id"]
+
+    # Make two decisions in sequence
+    resp1 = await client.post(
+        f"/api/routes/investigation/{incident_id}/action",
+        json={"action": "investigate", "analyst_id": "analyst-01", "reason": "Initial review"},
+    )
+    assert resp1.status_code == 201
+
+    resp2 = await client.post(
+        f"/api/routes/investigation/{incident_id}/action",
+        json={"action": "escalate", "analyst_id": "analyst-02", "reason": "Found malicious indicators"},
+    )
+    assert resp2.status_code == 201
+
+    # Investigation should show both decisions
+    inv_resp = await client.get(f"/api/routes/investigation/{incident_id}")
+    decisions = inv_resp.json()["decisions"]
+    assert len(decisions) >= 2
+    assert decisions[-2]["action"] == "investigate"
+    assert decisions[-1]["action"] == "escalate"

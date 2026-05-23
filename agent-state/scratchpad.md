@@ -27,10 +27,19 @@ Rules:
 - No raw SQL anywhere — ORM only
 - No auth yet — routes are open
 
+### Phase 1 Complete ✅
+- Ingest ✅ → Investigate ✅ → Decide ✅
+- The full ingest→investigate→decide workflow is now operational
+
+### Phase 2 Started ✅
+- IOC enrichment engine built with deterministic consensus logic
+- IOC pipeline wired into ingest — scoring now uses actual IOC verdicts
+- Celery task available for async enrichment
+- Stub checkers return "unknown" until real API keys are configured
+
 ### Pending for Phase 2
-- IOC enrichment (VirusTotal, AbuseIPDB, OTX, URLScan)
+- Real API connector implementations for VirusTotal, AbuseIPDB, OTX, URLScan
 - AI enrichment (labeled, isolated, timeout-protected)
 - Entity registry services (historical queries, pivoting)
-- Decision endpoint (POST /api/routes/investigation/{id}/action)
 - Authentication (JWT + RBAC)
 - WebSocket streaming

@@ -27,12 +27,15 @@ from models.entity import AlertEntityMap, Entity
 from models.incident import Incident
 from schemas.alert import AlertDetail
 
+from models.ioc import IOCResult
+
 from services import (
     compute_triage_score,
     correlate_for_incident,
     build_fingerprint,
     extract_entities,
     normalize_event,
+    ioc_checker_pipeline,
 )
 from services.scoring import ScoreInput
 
@@ -189,8 +192,36 @@ async def ingest_alert(payload: IngestPayload, db: AsyncSession = Depends(get_db
     alert.incident_id = incident.id
     alert.incident = incident
 
-    # ── Step 8: Compute triage score ───────────────────────────────────
-    # Count how many alerts belong to this incident
+    # ── Step 8: IOC enrichment pipeline ───────────────────────────────
+    ip_addresses = [e.value for e in entity_orm_map if e.entity_type == "ip"]
+    hashes = [e.value for e in entity_orm_map if e.entity_type == "hash"]
+    domains = [e.value for e in entity_orm_map if e.entity_type == "domain"]
+    hostnames = [e.value for e in entity_orm_map if e.entity_type == "hostname"]
+
+    ioc_results_list, ioc_verdict, ioc_confidence = ioc_checker_pipeline(
+        ip_addresses=ip_addresses,
+        hashes=hashes,
+        domains=domains,
+        hostnames=hostnames,
+    )
+
+    # Persist IOC results
+    has_malicious_ioc = ioc_verdict in ("malicious", "suspicious")
+    for result in ioc_results_list:
+        for source_result in result.source_results:
+            ioc_record = IOCResult(
+                alert_id=alert.id,
+                ioc_value=result.ioc_value,
+                source=source_result.source,
+                verdict=source_result.verdict,
+                confidence=source_result.confidence,
+                raw_data=source_result.raw_data,
+            )
+            db.add(ioc_record)
+
+    await db.flush()
+
+    # ── Step 9: Compute triage score ──────────────────────────────────
     count_stmt = select(func.count(Alert.id)).where(Alert.incident_id == incident.id)
     count_result = await db.execute(count_stmt)
     alert_count = count_result.scalar() or 1
@@ -198,7 +229,7 @@ async def ingest_alert(payload: IngestPayload, db: AsyncSession = Depends(get_db
     scoring_input = ScoreInput(
         severity=normalized.severity,
         repeated_entity_count=len(extracted),
-        ioc_present=False,  # IOC enrichment not yet implemented
+        ioc_present=has_malicious_ioc,
         event_frequency_last_hour=alert_count,
         incident_alert_count=alert_count,
     )
@@ -209,11 +240,12 @@ async def ingest_alert(payload: IngestPayload, db: AsyncSession = Depends(get_db
     await db.refresh(alert)
 
     logger.info(
-        "Ingested alert id=%s incident=%s score=%s triage=%s",
+        "Ingested alert id=%s incident=%s score=%s triage=%s ioc_verdict=%s",
         alert.id,
         incident.id,
         score.priority_score,
         score.triage_level,
+        ioc_verdict,
     )
 
     return IngestResponse(

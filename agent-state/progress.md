@@ -63,9 +63,33 @@ Status: COMPLETED ✓
 - No WebSocket streaming
 - No frontend features
 
+---
+
+## [2026-05-21] Phase 1.1 — Decision System
+Status: COMPLETED ✓
+
+### What was done
+- POST /api/routes/investigation/{incident_id}/action — records immutable analyst decisions
+- Actions: escalate (→escalated), dismiss (→closed), investigate (→under_investigation)
+- 6 new integration tests covering all actions, invalid actions, 404, and append-only semantics
+
+### Verification Results
+- All 52 tests pass ✅ (8.79s)
+- Code review passed — clean, surgical addition, no bloat ✅
+
+### Unresolved
+- No authentication (JWT/RBAC) — routes are open
+- No IOC enrichment connectors
+- No AI enrichment
+- No WebSocket streaming
+- No frontend features
+
 ## Completed Milestones
 
 - [2026-05-21] **Phase 0 — Project Foundation** ✅
   Foundational files, backend skeleton, frontend skeleton, Docker setup, health endpoint verified.
 - [2026-05-23] **Phase 1 — Core Backend Operational Pipeline** ✅
-  5 services, 2 API endpoints, 46 tests, full ingest→investigate flow
+  5 services, 2 API endpoints, 46 tests, full ingest→investigate→decide flow
+- [2026-05-21] **Phase 2 — IOC Enrichment Engine** ✅
+  IOC service with deterministic consensus logic, Celery task, wired into ingest pipeline, scoring uses actual IOC data
+  76 tests total (+30 new IOC tests)

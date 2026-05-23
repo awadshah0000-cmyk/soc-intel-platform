@@ -3,7 +3,12 @@
 from schemas.alert import AlertCreate, AlertResponse, AlertDetail
 from schemas.incident import IncidentCreate, IncidentResponse, IncidentDetail
 from schemas.decision import DecisionCreate, DecisionResponse
-from schemas.entity import EntityResponse, EntityProfile
+from schemas.entity import (
+    EntityProfile,
+    EntityResponse,
+    EntitySearchResult,
+    EntityTimelineResponse,
+)
 
 __all__ = [
     "AlertCreate",
@@ -16,4 +21,6 @@ __all__ = [
     "DecisionResponse",
     "EntityResponse",
     "EntityProfile",
+    "EntitySearchResult",
+    "EntityTimelineResponse",
 ]

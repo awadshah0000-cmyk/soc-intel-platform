@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from sqlalchemy import text
 
-from api import ingest_router, investigation_router
+from api import decision_router, entity_router, ingest_router, investigation_router
 from core.config import settings
 from core.logging import setup_logging
 from db.session import engine, init_db
@@ -43,6 +43,8 @@ app.add_middleware(
 # ── Register API routes ───────────────────────────────────────────────
 app.include_router(ingest_router)
 app.include_router(investigation_router)
+app.include_router(decision_router)
+app.include_router(entity_router)
 
 
 @app.get("/health")

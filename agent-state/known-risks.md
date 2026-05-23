@@ -22,6 +22,10 @@
 - **Mitigation:** IOC enrichment is Phase 2 deliverable
 - **Status:** Open, planned
 
+### 🟢 Decision System Operational (New)
+- **Risk:** None — clean, surgical addition with full test coverage
+- **Status:** Resolved, all 6 tests passing
+
 ### 🟡 SQLite for Development Only (Low)
 - **Risk:** SQLite doesn't support concurrent writes — will block under load
 - **Mitigation:** PostgreSQL configured in docker-compose.yml for production

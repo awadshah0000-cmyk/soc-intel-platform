@@ -5,6 +5,13 @@ from services.entities import ExtractedEntity, extract_entities
 from services.fingerprinting import build_fingerprint
 from services.correlation import correlate_for_incident
 from services.scoring import ScoreInput, ScoreOutput, compute_triage_score
+from services.ioc import (
+    check_iocs_for_alert,
+    determine_consensus_verdict,
+    extract_ioc_values_from_entities,
+    ioc_checker_pipeline,
+    IOCConsensusResult,
+)
 
 __all__ = [
     "NormalizedEvent",
@@ -16,4 +23,9 @@ __all__ = [
     "ScoreInput",
     "ScoreOutput",
     "compute_triage_score",
+    "check_iocs_for_alert",
+    "determine_consensus_verdict",
+    "extract_ioc_values_from_entities",
+    "ioc_checker_pipeline",
+    "IOCConsensusResult",
 ]

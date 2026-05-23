@@ -1,5 +1,47 @@
 # Changelog
 
+## [0.3.0] — 2026-05-21 — Decision System
+
+### Added
+- **POST /api/routes/investigation/{incident_id}/action** — immutable analyst decision endpoint
+  - Actions: escalate (→escalated), dismiss (→closed), investigate (→under_investigation)
+  - Validates incident existence (404)
+  - Validates action enum (422)
+  - Append-only, timestamped, attributable
+- **6 integration tests** — all actions, invalid action, not-found, append-only verification
+
+### Changed
+- `backend/api/__init__.py` — exported decision_router
+- `backend/app/main.py` — registered decision_router
+
+### Verified
+- All 52 tests pass ✅
+- Code review passed — clean, surgical addition ✅
+
+## [0.4.0] — 2026-05-21 — IOC Enrichment Engine
+
+### Added
+- **`services/ioc/checker.py`** — Deterministic IOC enrichment engine with:
+  - IOC type inference (ip, hash, domain)
+  - Per-source stub checkers (virustotal, abuseipdb, otx, urlscan)
+  - Consensus aggregation (majority rule, malicious > suspicious)
+  - Overall verdict computation across multiple IOC values
+- **`services/ioc/__init__.py`** — IOC service package exports
+- **`workers/ioc_tasks.py`** — Celery task for async IOC enrichment
+- **30 tests** for IOC checker (type inference, extraction, consensus, pipeline)
+
+### Changed
+- **`api/routes/ingest.py`** — IOC enrichment wired into ingest pipeline (Step 8):
+  - Extracts IOC values from alert entities (IPs, hashes, domains)
+  - Runs IOC checker pipeline synchronously
+  - Persists IOCResult records per source per IOC value
+  - Scoring uses actual `ioc_present` from IOC verdict instead of hardcoded False
+- **`services/__init__.py`** — exports IOC service symbols
+
+### Verified
+- All 76 tests pass ✅ (46 existing + 30 new)
+- Code review passed — deterministic, no AI, no fabricated intelligence ✅
+
 ## [0.2.0] — 2026-05-23 — Phase 1: Core Backend Pipeline
 
 ### Added

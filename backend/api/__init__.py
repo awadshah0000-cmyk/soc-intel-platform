@@ -5,6 +5,7 @@ from api.routes.entities import router as entity_router
 from api.routes.incidents import router as incident_router
 from api.routes.ingest import router as ingest_router
 from api.routes.investigation import router as investigation_router
+from api.routes.realtime import router as realtime_router
 
 __all__ = [
     "auth_router",
@@ -14,4 +15,5 @@ __all__ = [
     "incident_router",
     "ingest_router",
     "investigation_router",
+    "realtime_router",
 ]

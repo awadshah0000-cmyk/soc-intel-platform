@@ -26,6 +26,7 @@ router = APIRouter(prefix="/api/routes", tags=["incidents"])
 
 
 @router.get("/incidents", response_model=IncidentQueueResponse)
+@router.get("/triage/queue", response_model=IncidentQueueResponse)
 async def get_incident_queue(
     status_filter: str | None = Query(
         None,

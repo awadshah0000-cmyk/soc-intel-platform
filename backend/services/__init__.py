@@ -17,6 +17,11 @@ from services.dlq import (
     record_dlq_entry,
     resolve_dlq_entry,
 )
+from services.ai.enrichment import (
+    AIEnrichmentInput,
+    AIEnrichmentOutput,
+    generate_ai_summary,
+)
 
 __all__ = [
     "NormalizedEvent",
@@ -36,4 +41,7 @@ __all__ = [
     "list_dlq_entries",
     "record_dlq_entry",
     "resolve_dlq_entry",
+    "AIEnrichmentInput",
+    "AIEnrichmentOutput",
+    "generate_ai_summary",
 ]

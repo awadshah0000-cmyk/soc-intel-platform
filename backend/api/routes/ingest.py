@@ -44,6 +44,7 @@ from services import (
 from services.dlq import record_dlq_entry
 from services.scoring import ScoreInput
 from services.auth import get_current_user, require_role
+from api.routes.realtime import broadcast_alert_created
 
 logger = logging.getLogger(__name__)
 
@@ -285,6 +286,22 @@ async def _ingest_pipeline(payload: IngestPayload, db: AsyncSession) -> IngestRe
             "entity_count": len(extracted),
         },
     )
+
+    # ── Step 10: Broadcast via WebSocket (fire-and-forget) ──────────
+    try:
+        await broadcast_alert_created(
+            alert_id=alert.id,
+            incident_id=incident.id,
+            source=normalized.source,
+            severity=normalized.severity,
+            fingerprint=fingerprint,
+            priority_score=score.priority_score,
+            triage_level=score.triage_level,
+            entity_count=len(extracted),
+            is_new_incident=is_new_incident,
+        )
+    except Exception:
+        logger.exception("WebSocket broadcast failed — alert still persisted")
 
     return IngestResponse(
         alert_id=alert.id,

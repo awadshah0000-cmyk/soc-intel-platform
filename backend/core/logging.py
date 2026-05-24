@@ -28,9 +28,12 @@ class StructuredFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:
         base = super().format(record)
         # Extract structured fields that were passed via extra={...}
-        structured_keys = {"event", "alert_id", "incident_id", "entity_id",
-                          "source", "action", "user_id", "role", "error",
-                          "ioc_value", "verdict", "dlq_id"}
+        structured_keys = {
+            "event", "alert_id", "incident_id", "entity_id",
+            "source", "action", "user_id", "role", "error",
+            "ioc_value", "verdict", "dlq_id",
+            "model", "tokens", "latency_ms", "http_status",
+        }
         extra = {}
         for key in structured_keys:
             val = getattr(record, key, None)
@@ -80,6 +83,7 @@ def _configure_subsystem_loggers() -> None:
         "services.ioc",
         "services.dlq",
         "services.auth",
+        "services.ai",
         "api.routes.ingest",
         "api.routes.decisions",
     ):

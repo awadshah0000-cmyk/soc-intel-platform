@@ -6,11 +6,17 @@ Auth-specific tests in test_auth.py test the real auth flow.
 
 from __future__ import annotations
 
+import os
 import uuid
 from datetime import datetime, timezone
 
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
+
+# ── Bootstrap JWT secret before any app imports ──────────────────────
+# The Settings model now rejects the default "change-me-in-production"
+# placeholder, so we set a test-specific secret here.
+os.environ.setdefault("JWT_SECRET", "test-secret-not-valid-for-production")
 
 from app.main import app
 from db.session import init_db

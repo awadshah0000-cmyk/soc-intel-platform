@@ -16,15 +16,22 @@ Never:
 
 # TRIAGE QUEUE
 
-GET `/triage/queue`
+GET `/incidents` (primary, newer)
+GET `/triage/queue` (alias, backward-compatible)
 
 Purpose:
-Return ranked alerts.
+Return ranked incidents for analyst triage.
 
 Must support:
 - pagination
 - filtering
 - deterministic sorting
+
+Notes:
+- ``GET /triage/queue`` is maintained as an alias for backward
+  compatibility with the original contract. Both routes resolve
+  to the identical handler.
+- The ``/incidents`` route is the canonical path.
 
 ---
 

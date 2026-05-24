@@ -8,7 +8,16 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from sqlalchemy import text
 
-from api import auth_router, decision_router, dlq_router, entity_router, incident_router, ingest_router, investigation_router
+from api import (
+    auth_router,
+    decision_router,
+    dlq_router,
+    entity_router,
+    incident_router,
+    ingest_router,
+    investigation_router,
+    realtime_router,
+)
 from core.config import settings
 from core.logging import setup_logging
 from db.session import engine, init_db
@@ -48,6 +57,7 @@ app.include_router(investigation_router)
 app.include_router(decision_router)
 app.include_router(entity_router)
 app.include_router(incident_router)
+app.include_router(realtime_router)
 
 
 def _check_redis() -> bool:

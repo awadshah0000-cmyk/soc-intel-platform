@@ -1,5 +1,6 @@
 """Application configuration via environment variables."""
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings
 
 
@@ -18,12 +19,40 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     jwt_expiry_minutes: int = 60
 
+    # ── OpenRouter / AI Enrichment ────────────────────────────────────────
+    openrouter_api_key: str = ""
+    openrouter_base_url: str = "https://openrouter.ai/api/v1"
+    openrouter_model: str = "openai/gpt-4o-mini"
+    openrouter_timeout_seconds: int = 30
+    openrouter_max_tokens: int = 512
+
     # ── Application ───────────────────────────────────────────────────────
     app_name: str = "SOC Intel Platform"
     debug: bool = False
     cors_origins: str = "*"
 
     model_config = {"env_file": ".env", "case_sensitive": False}
+
+    @model_validator(mode="after")
+    def _validate_jwt_secret(self) -> "Settings":
+        """Gate startup on a properly configured JWT signing secret.
+
+        Raises ``EnvironmentError`` (hard crash) if the secret is empty
+        or still set to the default placeholder. This prevents accidental
+        deployment with a trivially guessable signing key.
+        """
+        if not self.jwt_secret:
+            raise EnvironmentError(
+                "JWT_SECRET is empty — set a strong secret via the "
+                "environment variable or a .env file before starting the server."
+            )
+        if self.jwt_secret == "change-me-in-production":
+            raise EnvironmentError(
+                "JWT_SECRET is still set to the default placeholder "
+                "'change-me-in-production'. Generate a unique, strong secret "
+                "and set it via the JWT_SECRET environment variable."
+            )
+        return self
 
     @property
     def database_url_sync(self) -> str:

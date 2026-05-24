@@ -26,6 +26,12 @@ class Settings(BaseSettings):
     openrouter_timeout_seconds: int = 30
     openrouter_max_tokens: int = 512
 
+    # ── Threat Intel APIs ──────────────────────────────────────────────────
+    virustotal_api_key: str = ""
+    abuseipdb_api_key: str = ""
+    otx_api_key: str = ""
+    urlscan_api_key: str = ""
+
     # ── Application ───────────────────────────────────────────────────────
     app_name: str = "SOC Intel Platform"
     debug: bool = False

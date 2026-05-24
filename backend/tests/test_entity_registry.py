@@ -21,7 +21,12 @@ async def test_entity_search_after_ingest(client: AsyncClient):
     """Entities created by ingest appear in search results."""
     ingest_resp = await client.post(
         "/api/routes/ingest",
-        json={"source": "splunk", "event_type": "scan", "severity": "medium"},
+        json={
+            "source": "splunk",
+            "event_type": "scan",
+            "severity": "medium",
+            "raw_event": {"src_ip": "10.0.0.99", "user": "test_user"},
+        },
     )
     assert ingest_resp.status_code == 201
 

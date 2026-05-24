@@ -53,6 +53,18 @@ async def test_entity_by_value_missing_type(client: AsyncClient):
 @pytest.mark.asyncio
 async def test_entity_by_value_username(client: AsyncClient):
     """GET /entities/by-value/{value} works for usernames."""
+    # First ingest an alert with a username to create the entity
+    ingest_resp = await client.post(
+        "/api/routes/ingest",
+        json={
+            "source": "splunk",
+            "event_type": "scan",
+            "severity": "low",
+            "raw_event": {"src_ip": "10.0.0.42", "user": "test_user_val"},
+        },
+    )
+    assert ingest_resp.status_code == 201
+
     resp = await client.get(
         "/api/routes/entities/by-value/test_user_val?entity_type=username"
     )

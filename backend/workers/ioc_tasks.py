@@ -6,6 +6,7 @@ IOC values against threat intel sources and return the verdict.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 from services.ioc import (
@@ -30,8 +31,8 @@ def enrich_iocs_for_alert(
 ) -> dict:
     """Check IOC values for an alert and return results.
 
-    This is an async Celery task. It performs deterministic IOC lookups
-    against configured threat intel sources and returns the consensus.
+    Uses ``asyncio.run`` to call the async IOC pipeline from this
+    synchronous Celery task. Runs all source checks in parallel.
     """
     logger.info("IOC enrichment started for alert=%s", alert_id)
 
@@ -47,8 +48,11 @@ def enrich_iocs_for_alert(
         logger.info("No IOC values to check for alert=%s", alert_id)
         return {"alert_id": alert_id, "ioc_checked": 0, "verdict": "clean"}
 
-    # Check each IOC value against sources
-    results = check_iocs_for_alert(ioc_values)
+    # Check each IOC value against sources (async via asyncio.run)
+    async def _run_checks():
+        return await check_iocs_for_alert(ioc_values)
+
+    results = asyncio.run(_run_checks())
     verdict, confidence = determine_consensus_verdict(results)
 
     logger.info(

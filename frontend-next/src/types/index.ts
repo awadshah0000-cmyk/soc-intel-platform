@@ -1,0 +1,138 @@
+// ── Incident types ───────────────────────────────────────────────────
+
+export type IncidentStatus = "open" | "under_investigation" | "escalated" | "closed";
+export type Severity = "low" | "medium" | "high" | "critical";
+export type TriageLevel = "low" | "medium" | "high" | "critical";
+
+export interface IncidentQueueItem {
+  id: string;
+  title: string;
+  description: string | null;
+  status: IncidentStatus;
+  severity: Severity;
+  confidence_score: number;
+  alert_count: number;
+  entity_count: number;
+  top_severity: string | null;
+  last_decision: Record<string, unknown> | null;
+  latest_alert_at: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface IncidentQueueResponse {
+  items: IncidentQueueItem[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface IncidentSummary {
+  id: string;
+  summary_type: string;
+  content: string;
+  created_at: string | null;
+}
+
+export interface IncidentDecision {
+  id: string;
+  action: string;
+  analyst_id: string;
+  reason: string;
+  created_at: string | null;
+}
+
+export interface IncidentEntity {
+  id: string;
+  value: string;
+  entity_type: string;
+  first_seen: string | null;
+  last_seen: string | null;
+  alert_ids: string[];
+}
+
+export interface AlertSummary {
+  id: string;
+  source: string;
+  severity: Severity;
+  title: string | null;
+  fingerprint: string | null;
+  status: string;
+  confidence_score: number | null;
+  created_at: string | null;
+}
+
+export interface IncidentDetail {
+  id: string;
+  title: string;
+  description: string | null;
+  status: IncidentStatus;
+  severity: Severity;
+  confidence_score: number | null;
+  alert_count: number;
+  tags: Record<string, unknown> | null;
+  alerts: AlertSummary[];
+  entities: IncidentEntity[];
+  summaries: IncidentSummary[];
+  decisions: IncidentDecision[];
+  triage_score: number | null;
+  triage_level: TriageLevel | null;
+  created_at: string;
+  updated_at: string;
+}
+
+// ── Auth types ───────────────────────────────────────────────────────
+
+export interface LoginRequest {
+  email: string;
+  password: string;
+}
+
+export interface TokenResponse {
+  access_token: string;
+  token_type: string;
+  expires_in: number;
+}
+
+export interface CurrentUser {
+  id: string;
+  email: string;
+  display_name: string;
+  role: string;
+  permissions: string[];
+}
+
+// ── WebSocket types ──────────────────────────────────────────────────
+
+export type WsEventType =
+  | "alert.created"
+  | "alert.updated"
+  | "incident.updated"
+  | "decision.recorded";
+
+export interface WsAlertEvent {
+  event: WsEventType;
+  payload: {
+    alert_id: string;
+    incident_id: string;
+    source: string;
+    severity: Severity;
+    fingerprint: string;
+    priority_score: number | null;
+    triage_level: TriageLevel;
+    entity_count: number;
+    is_new_incident: boolean;
+  };
+  timestamp: string;
+}
+
+// ── Dashboard UI types ───────────────────────────────────────────────
+
+export interface TelemetryMetric {
+  label: string;
+  value: string | number;
+  change: number;
+  trend: "up" | "down" | "neutral";
+  icon?: string;
+  severity?: Severity;
+}

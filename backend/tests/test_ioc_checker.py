@@ -1,4 +1,6 @@
-"""Tests for the deterministic IOC enrichment service."""
+"""Tests for the async IOC enrichment service."""
+
+import pytest
 
 from services.ioc.checker import (
     VERDICT_CLEAN,
@@ -79,33 +81,37 @@ def test_extract_ioc_values_none():
     assert extract_ioc_values_from_entities(ip_addresses=None) == []
 
 
-# ── Single IOC check (deterministic stubs) ────────────────────────────
+# ── Single IOC check (async providers) ───────────────────────────────
 
 
-def test_check_single_ip():
-    result = check_single_ioc("10.0.0.1")
+@pytest.mark.asyncio
+async def test_check_single_ip():
+    result = await check_single_ioc("10.0.0.1")
     assert result.ioc_value == "10.0.0.1"
     assert result.consensus_verdict == VERDICT_UNKNOWN
-    assert result.sources_checked == 4  # All 4 stub sources
+    assert result.sources_checked == 4  # All 4 sources
     assert len(result.source_results) == 4
-    # All stubs return unknown
     for sr in result.source_results:
+        # No API keys configured → all return unknown
         assert sr.verdict == VERDICT_UNKNOWN
 
 
-def test_check_single_hash():
-    result = check_single_ioc("d41d8cd98f00b204e9800998ecf8427e")
+@pytest.mark.asyncio
+async def test_check_single_hash():
+    result = await check_single_ioc("d41d8cd98f00b204e9800998ecf8427e")
     assert result.ioc_value == "d41d8cd98f00b204e9800998ecf8427e"
     assert len(result.source_results) == 4
 
 
-def test_check_single_domain():
-    result = check_single_ioc("evil.com")
+@pytest.mark.asyncio
+async def test_check_single_domain():
+    result = await check_single_ioc("evil.com")
     assert result.consensus_verdict == VERDICT_UNKNOWN
 
 
-def test_check_single_with_custom_sources():
-    result = check_single_ioc("10.0.0.1", sources=["virustotal"])
+@pytest.mark.asyncio
+async def test_check_single_with_custom_sources():
+    result = await check_single_ioc("10.0.0.1", sources=["virustotal"])
     assert result.sources_checked == 1
     assert len(result.source_results) == 1
     assert result.source_results[0].source == "virustotal"
@@ -227,18 +233,20 @@ def test_determine_consensus_empty():
 # ── Full pipeline ─────────────────────────────────────────────────────
 
 
-def test_pipeline_no_iocs():
-    results, verdict, confidence = ioc_checker_pipeline()
+@pytest.mark.asyncio
+async def test_pipeline_no_iocs():
+    results, verdict, confidence = await ioc_checker_pipeline()
     assert results == []
     assert verdict == VERDICT_CLEAN
     assert confidence == 0.0
 
 
-def test_pipeline_with_iocs():
-    results, verdict, confidence = ioc_checker_pipeline(
+@pytest.mark.asyncio
+async def test_pipeline_with_iocs():
+    results, verdict, confidence = await ioc_checker_pipeline(
         ip_addresses=["10.0.0.1"],
     )
     assert len(results) == 1
     assert results[0].ioc_value == "10.0.0.1"
-    # Stubs return unknown, so verdict is clean (no actual malicious data)
+    # No API keys configured → unknown, verdict stays clean
     assert verdict == VERDICT_CLEAN

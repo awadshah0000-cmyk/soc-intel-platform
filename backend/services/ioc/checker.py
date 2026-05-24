@@ -1,4 +1,4 @@
-"""Deterministic IOC enrichment engine.
+"""Async IOC enrichment engine.
 
 Checks extracted indicator values (IPs, hashes, domains) against configured
 threat intel sources and produces a consensus verdict.
@@ -12,9 +12,12 @@ Design principles:
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from typing import Any, Callable, Coroutine
+
+import httpx
 
 from services.ioc.cache import get_cached_result, set_cached_result
 
@@ -75,64 +78,6 @@ class IOCConsensusResult:
     clean_count: int = 0
 
 
-# ── Source checkers (deterministic stubs for now) ─────────────────────
-# These are pure functions. Real API integration happens via Celery tasks
-# in workers/ioc_tasks.py. The stubs ensure the pipeline is testable and
-# deterministic without external API calls.
-
-
-def _check_virustotal(ioc_value: str, ioc_type: str) -> IOCCheckResult:
-    """Stub: VirusTotal check — returns unknown until API is connected."""
-    return IOCCheckResult(
-        ioc_value=ioc_value,
-        source="virustotal",
-        verdict=VERDICT_UNKNOWN,
-        confidence=None,
-        raw_data={"note": "VirusTotal API not configured — stub response"},
-    )
-
-
-def _check_abuseipdb(ioc_value: str, ioc_type: str) -> IOCCheckResult:
-    """Stub: AbuseIPDB check — returns unknown until API is connected."""
-    return IOCCheckResult(
-        ioc_value=ioc_value,
-        source="abuseipdb",
-        verdict=VERDICT_UNKNOWN,
-        confidence=None,
-        raw_data={"note": "AbuseIPDB API not configured — stub response"},
-    )
-
-
-def _check_otx(ioc_value: str, ioc_type: str) -> IOCCheckResult:
-    """Stub: OTX check — returns unknown until API is connected."""
-    return IOCCheckResult(
-        ioc_value=ioc_value,
-        source="otx",
-        verdict=VERDICT_UNKNOWN,
-        confidence=None,
-        raw_data={"note": "OTX API not configured — stub response"},
-    )
-
-
-def _check_urlscan(ioc_value: str, ioc_type: str) -> IOCCheckResult:
-    """Stub: URLScan check — returns unknown until API is connected."""
-    return IOCCheckResult(
-        ioc_value=ioc_value,
-        source="urlscan",
-        verdict=VERDICT_UNKNOWN,
-        confidence=None,
-        raw_data={"note": "URLScan API not configured — stub response"},
-    )
-
-
-_SOURCE_CHECKERS: dict[str, callable] = {
-    "virustotal": _check_virustotal,
-    "abuseipdb": _check_abuseipdb,
-    "otx": _check_otx,
-    "urlscan": _check_urlscan,
-}
-
-
 # ── IOC type inference ────────────────────────────────────────────────
 
 
@@ -143,51 +88,118 @@ def _infer_ioc_type(value: str) -> str:
     """
     import re
 
-    # IPv4
     if re.match(r"^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$", value):
         return "ip"
-    # SHA-256
     if re.match(r"^[a-fA-F0-9]{64}$", value):
         return "hash"
-    # SHA-1
     if re.match(r"^[a-fA-F0-9]{40}$", value):
         return "hash"
-    # MD5
     if re.match(r"^[a-fA-F0-9]{32}$", value):
         return "hash"
-    # Domain (simple check)
     if re.match(r"^(?:[a-zA-Z0-9-]+\.)+[a-zA-Z]{2,}$", value):
         return "domain"
     return "unknown"
 
 
-# ── Core enrichment pipeline ──────────────────────────────────────────
+# ── Async source checkers ────────────────────────────────────────────
 
 
-def check_single_ioc(
+async def _check_virustotal(
+    ioc_value: str,
+    ioc_type: str,
+    client: httpx.AsyncClient | None = None,
+) -> IOCCheckResult:
+    """Check IOC via VirusTotal v3."""
+    from services.ioc.virustotal import check_virustotal
+    return await check_virustotal(ioc_value, ioc_type, client=client)
+
+
+async def _check_abuseipdb(
+    ioc_value: str,
+    ioc_type: str,
+    client: httpx.AsyncClient | None = None,
+) -> IOCCheckResult:
+    """Check IOC via AbuseIPDB."""
+    from services.ioc.abuseipdb import check_abuseipdb
+    return await check_abuseipdb(ioc_value, ioc_type, client=client)
+
+
+async def _check_otx(
+    ioc_value: str,
+    ioc_type: str,
+    client: httpx.AsyncClient | None = None,
+) -> IOCCheckResult:
+    """Check IOC via AlienVault OTX."""
+    from services.ioc.otx import check_otx
+    return await check_otx(ioc_value, ioc_type, client=client)
+
+
+async def _check_urlscan(
+    ioc_value: str,
+    ioc_type: str,
+    client: httpx.AsyncClient | None = None,
+) -> IOCCheckResult:
+    """Check IOC via URLScan.io."""
+    from services.ioc.urlscan import check_urlscan
+    return await check_urlscan(ioc_value, ioc_type, client=client)
+
+
+_ASYNC_SOURCE_CHECKERS: dict[str, Callable[..., Coroutine[Any, Any, IOCCheckResult]]] = {
+    "virustotal": _check_virustotal,
+    "abuseipdb": _check_abuseipdb,
+    "otx": _check_otx,
+    "urlscan": _check_urlscan,
+}
+
+
+# ── Core enrichment pipeline (async) ──────────────────────────────────
+
+
+async def check_single_ioc(
     ioc_value: str,
     sources: list[str] | None = None,
+    client: httpx.AsyncClient | None = None,
 ) -> IOCConsensusResult:
     """Check a single IOC value against all (or specified) sources.
 
     Uses cached results when available to avoid redundant lookups.
+    Checks all sources in parallel via ``asyncio.gather``.
     Returns a consensus result with per-source breakdown.
     """
     ioc_type = _infer_ioc_type(ioc_value)
     sources_to_check = sources or IOC_CHECK_SOURCES
 
     results: list[IOCCheckResult] = []
+    pending: list[Coroutine[Any, Any, IOCCheckResult]] = []
+    pending_sources: list[str] = []
+
     for source_name in sources_to_check:
-        # Check cache first
         cached = get_cached_result(ioc_value, source_name)
         if cached is not None:
             results.append(IOCCheckResult(**cached))
             continue
 
-        checker = _SOURCE_CHECKERS.get(source_name)
+        checker = _ASYNC_SOURCE_CHECKERS.get(source_name)
         if checker:
-            result = checker(ioc_value, ioc_type)
-            # Cache for future lookups
+            pending.append(checker(ioc_value, ioc_type, client=client))
+            pending_sources.append(source_name)
+
+    if pending:
+        async_results = await asyncio.gather(*pending, return_exceptions=True)
+        for idx, async_result in enumerate(async_results):
+            source_name = pending_sources[idx]
+            if isinstance(async_result, Exception):
+                logger.error("IOC check failed for %s/%s: %s", ioc_value, source_name, async_result)
+                result = IOCCheckResult(
+                    ioc_value=ioc_value,
+                    source=source_name,
+                    verdict=VERDICT_UNKNOWN,
+                    confidence=None,
+                    error=str(async_result),
+                )
+            else:
+                result = async_result
+
             set_cached_result(ioc_value, source_name, {
                 "ioc_value": result.ioc_value,
                 "source": result.source,
@@ -201,15 +213,17 @@ def check_single_ioc(
     return _aggregate_results(ioc_value, results)
 
 
-def check_iocs_for_alert(
+async def check_iocs_for_alert(
     ioc_values: list[str],
     sources: list[str] | None = None,
 ) -> list[IOCConsensusResult]:
     """Check a list of IOC values against threat intel sources.
 
-    Returns one consensus result per IOC value.
+    Checks all IOC values in parallel. Returns one consensus
+    result per IOC value.
     """
-    return [check_single_ioc(value, sources) for value in ioc_values]
+    tasks = [check_single_ioc(value, sources) for value in ioc_values]
+    return list(await asyncio.gather(*tasks))
 
 
 def extract_ioc_values_from_entities(
@@ -230,7 +244,6 @@ def extract_ioc_values_from_entities(
         iocs.extend(hashes)
     if domains:
         iocs.extend(domains)
-    # Hostnames are typically not IOC-checkable; skip
     return iocs
 
 
@@ -257,13 +270,12 @@ def determine_consensus_verdict(
             overall = VERDICT_SUSPICIOUS
             max_conf = max(max_conf, r.consensus_confidence)
         elif r.consensus_verdict == VERDICT_UNKNOWN and overall == VERDICT_CLEAN:
-            # Don't downgrade clean to unknown
             pass
 
     return overall, max_conf
 
 
-def ioc_checker_pipeline(
+async def ioc_checker_pipeline(
     ip_addresses: list[str] | None = None,
     hashes: list[str] | None = None,
     domains: list[str] | None = None,
@@ -283,7 +295,7 @@ def ioc_checker_pipeline(
     if not ioc_values:
         return [], VERDICT_CLEAN, 0.0
 
-    results = check_iocs_for_alert(ioc_values)
+    results = await check_iocs_for_alert(ioc_values)
     verdict, confidence = determine_consensus_verdict(results)
 
     return results, verdict, confidence

@@ -231,7 +231,7 @@ async def _ingest_pipeline(payload: IngestPayload, db: AsyncSession) -> IngestRe
     domains = [e.value for e in entity_orm_map if e.entity_type == "domain"]
     hostnames = [e.value for e in entity_orm_map if e.entity_type == "hostname"]
 
-    ioc_results_list, ioc_verdict, ioc_confidence = ioc_checker_pipeline(
+    ioc_results_list, ioc_verdict, ioc_confidence = await ioc_checker_pipeline(
         ip_addresses=ip_addresses,
         hashes=hashes,
         domains=domains,

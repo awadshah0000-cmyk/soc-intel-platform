@@ -56,8 +56,29 @@ async def _mock_get_current_user():
 
 @pytest_asyncio.fixture(autouse=True)
 async def _setup_db():
-    """Ensure all tables exist before each test."""
+    """Ensure all tables exist before each test and clean data after.
+
+    Cleans all table data after each test to prevent cross-test
+    database contamination (the shared soc_intel.db is file-based).
+    """
     await init_db()
+    yield
+    # ── Clean all data after each test ─────────────────────────────────
+    from db.session import engine
+    from models.alert import Alert
+    from models.decision import Decision
+    from models.dlq_entry import DLQEntry
+    from models.entity import AlertEntityMap, Entity
+    from models.enrichment import EnrichedAlert
+    from models.incident import Incident, IncidentSummary
+    from models.ioc import IOCResult
+    from models.user import User
+
+    # Foreign-key-safe deletion order (leaf tables first)
+    async with engine.begin() as conn:
+        for table in [IOCResult, AlertEntityMap, Decision, EnrichedAlert,
+                      IncidentSummary, Alert, Incident, Entity, DLQEntry, User]:
+            await conn.execute(table.__table__.delete())
 
 
 @pytest_asyncio.fixture(autouse=True)

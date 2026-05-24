@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from sqlalchemy import text
 
-from api import decision_router, entity_router, ingest_router, investigation_router
+from api import auth_router, decision_router, dlq_router, entity_router, incident_router, ingest_router, investigation_router
 from core.config import settings
 from core.logging import setup_logging
 from db.session import engine, init_db
@@ -41,24 +41,61 @@ app.add_middleware(
 )
 
 # ── Register API routes ───────────────────────────────────────────────
+app.include_router(auth_router)
+app.include_router(dlq_router)
 app.include_router(ingest_router)
 app.include_router(investigation_router)
 app.include_router(decision_router)
 app.include_router(entity_router)
+app.include_router(incident_router)
+
+
+def _check_redis() -> bool:
+    """Attempt to connect to Redis. Returns True if reachable."""
+    try:
+        import redis as redis_lib  # type: ignore[import-untyped]
+        r = redis_lib.from_url(settings.redis_url, socket_connect_timeout=2)
+        r.ping()
+        r.close()
+        return True
+    except Exception:
+        return False
+
+
+def _check_celery() -> bool:
+    """Verify Celery app configuration is loadable."""
+    try:
+        from workers.celery_app import celery_app  # noqa: F401
+        return True
+    except Exception:
+        return False
 
 
 @app.get("/health")
 async def health_check():
-    """Health check endpoint — verifies the service and DB are reachable."""
+    """Health check endpoint — verifies service, DB, Redis, and Celery.
+
+    Returns:
+        * ``status``: ``ok`` if DB is reachable, ``degraded`` otherwise.
+        * ``database``: ``connected`` or error detail.
+        * ``redis``: ``connected`` or ``unreachable`` (best-effort).
+        * ``celery``: ``configured`` or ``unavailable`` (best-effort).
+    """
     db_ok = False
+    db_error: str | None = None
     try:
         async with engine.connect() as conn:
             await conn.execute(text("SELECT 1"))
             db_ok = True
-    except Exception:
-        db_ok = False
+    except Exception as exc:
+        db_error = str(exc)
+
+    redis_ok = _check_redis()
+    celery_ok = _check_celery()
 
     return {
         "status": "ok" if db_ok else "degraded",
-        "database": "connected" if db_ok else "unreachable",
+        "database": "connected" if db_ok else f"unreachable: {db_error}",
+        "redis": "connected" if redis_ok else "unreachable",
+        "celery": "configured" if celery_ok else "unavailable",
     }

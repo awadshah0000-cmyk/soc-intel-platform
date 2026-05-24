@@ -9,6 +9,9 @@ Full pipeline:
 6. Compute triage score
 7. Persist alert + entities + incident
 8. Return created alert
+
+Failures are recorded in the Dead Letter Queue (DLQ) to ensure
+no alerts are silently lost.
 """
 
 from __future__ import annotations
@@ -16,13 +19,14 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from db.session import get_db
 from models.alert import Alert
+from models.user import User
 from models.entity import AlertEntityMap, Entity
 from models.incident import Incident
 from schemas.alert import AlertDetail
@@ -37,7 +41,9 @@ from services import (
     normalize_event,
     ioc_checker_pipeline,
 )
+from services.dlq import record_dlq_entry
 from services.scoring import ScoreInput
+from services.auth import get_current_user, require_role
 
 logger = logging.getLogger(__name__)
 
@@ -100,12 +106,38 @@ class IngestResponse(BaseModel):
 
 
 @router.post("/ingest", response_model=IngestResponse, status_code=201)
-async def ingest_alert(payload: IngestPayload, db: AsyncSession = Depends(get_db)) -> IngestResponse:
+async def ingest_alert(
+    payload: IngestPayload,
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(require_role("analyst")),
+) -> IngestResponse:
     """Ingest a SIEM alert through the full operational pipeline.
 
     Returns the created alert ID, incident assignment, fingerprint, and
     triage score.
+
+    On failure, the payload is recorded in the Dead Letter Queue.
     """
+    try:
+        return await _ingest_pipeline(payload, db)
+    except Exception as exc:
+        logger.exception("Ingestion failed for source=%s", payload.source)
+        try:
+            await record_dlq_entry(
+                db,
+                raw_payload=payload.model_dump(),
+                source=payload.source,
+                error=exc,
+            )
+            await db.commit()
+        except Exception as dlq_err:
+            logger.exception("Failed to record DLQ entry: %s", dlq_err)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Ingestion failed: {exc}",
+        )
+async def _ingest_pipeline(payload: IngestPayload, db: AsyncSession) -> IngestResponse:
+    """Internal ingest pipeline — extracted so DLQ wrapping is clean."""
     # ── Step 1: Normalize ─────────────────────────────────────────────
     normalized = normalize_event(payload.model_dump())
     logger.info("Normalized event source=%s type=%s", normalized.source, normalized.event_type)
@@ -240,12 +272,18 @@ async def ingest_alert(payload: IngestPayload, db: AsyncSession = Depends(get_db
     await db.refresh(alert)
 
     logger.info(
-        "Ingested alert id=%s incident=%s score=%s triage=%s ioc_verdict=%s",
-        alert.id,
-        incident.id,
-        score.priority_score,
-        score.triage_level,
-        ioc_verdict,
+        "Ingested alert",
+        extra={
+            "event": "ingest.complete",
+            "alert_id": alert.id,
+            "incident_id": incident.id,
+            "source": normalized.source,
+            "severity": normalized.severity,
+            "score": score.priority_score,
+            "triage_level": score.triage_level,
+            "ioc_verdict": ioc_verdict,
+            "entity_count": len(extracted),
+        },
     )
 
     return IngestResponse(

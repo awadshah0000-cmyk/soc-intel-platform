@@ -37,9 +37,17 @@ Rules:
 - Celery task available for async enrichment
 - Stub checkers return "unknown" until real API keys are configured
 
-### Pending for Phase 2
+### Phase 3 Complete ✅ — Entity Registry
+- Entity search, profile, timeline endpoints built and tested
+- 11 integration tests added
+
+### Phase 4 Complete ✅ — Analyst Triage Queue
+- GET /api/routes/incidents — paginated, filterable, sortable incident queue
+- 11 integration tests added
+
+### Pending
 - Real API connector implementations for VirusTotal, AbuseIPDB, OTX, URLScan
 - AI enrichment (labeled, isolated, timeout-protected)
-- Entity registry services (historical queries, pivoting)
 - Authentication (JWT + RBAC)
 - WebSocket streaming
+- Frontend features

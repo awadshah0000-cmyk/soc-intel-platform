@@ -46,3 +46,13 @@ docker-compose.override.yml
 # Project specific
 backend/alembic/versions/*.py
 !backend/alembic/versions/.gitkeep
+
+node_modules/
+.next/
+venv/
+.venv/
+__pycache__/
+*.pyc
+.freebuff/
+.codebuff/
+backend/nul

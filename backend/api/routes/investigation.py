@@ -20,11 +20,13 @@ from sqlalchemy.orm import selectinload
 
 from db.session import get_db
 from models.alert import Alert
+from models.user import User
 from models.decision import Decision
 from models.entity import AlertEntityMap, Entity
 from models.incident import Incident, IncidentSummary
 
 from schemas.incident import IncidentDetail
+from services.auth import get_current_user
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +35,9 @@ router = APIRouter(prefix="/api/routes", tags=["investigation"])
 
 @router.get("/investigation/{incident_id}", response_model=IncidentDetail)
 async def get_investigation(
-    incident_id: str, db: AsyncSession = Depends(get_db)
+    incident_id: str,
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(get_current_user),
 ) -> IncidentDetail:
     """Retrieve full investigation context for a given incident.
 

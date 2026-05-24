@@ -1,26 +1,50 @@
 """Pydantic schemas — imported here for convenient access."""
 
 from schemas.alert import AlertCreate, AlertResponse, AlertDetail
-from schemas.incident import IncidentCreate, IncidentResponse, IncidentDetail
+from schemas.auth import (
+    CurrentUserResponse,
+    LoginRequest,
+    RegisterRequest,
+    TokenResponse,
+    UserResponse,
+)
 from schemas.decision import DecisionCreate, DecisionResponse
+from schemas.dlq import DLQEntryResponse, DLQListResponse, DLQResolveResponse
 from schemas.entity import (
     EntityProfile,
     EntityResponse,
     EntitySearchResult,
     EntityTimelineResponse,
 )
+from schemas.incident import (
+    IncidentCreate,
+    IncidentQueueItem,
+    IncidentQueueResponse,
+    IncidentResponse,
+    IncidentDetail,
+)
 
 __all__ = [
     "AlertCreate",
     "AlertResponse",
     "AlertDetail",
-    "IncidentCreate",
-    "IncidentResponse",
-    "IncidentDetail",
+    "CurrentUserResponse",
+    "LoginRequest",
+    "RegisterRequest",
+    "TokenResponse",
+    "UserResponse",
+    "DLQEntryResponse",
+    "DLQListResponse",
+    "DLQResolveResponse",
     "DecisionCreate",
     "DecisionResponse",
     "EntityResponse",
     "EntityProfile",
     "EntitySearchResult",
     "EntityTimelineResponse",
+    "IncidentCreate",
+    "IncidentQueueItem",
+    "IncidentQueueResponse",
+    "IncidentResponse",
+    "IncidentDetail",
 ]

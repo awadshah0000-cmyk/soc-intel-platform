@@ -1,15 +1,40 @@
 {
   "type": "object",
-  "required": ["id", "title", "status"],
+  "required": ["id", "title", "status", "severity", "alert_count", "created_at", "updated_at"],
   "properties": {
     "id": {
-      "type": "string"
+      "type": "string",
+      "format": "uuid"
     },
     "title": {
       "type": "string"
     },
+    "description": {
+      "type": "string",
+      "nullable": true
+    },
     "status": {
-      "type": "string"
+      "type": "string",
+      "enum": ["open", "under_investigation", "escalated", "closed"]
+    },
+    "severity": {
+      "type": "string",
+      "enum": ["low", "medium", "high", "critical"]
+    },
+    "confidence_score": {
+      "type": "number",
+      "nullable": true
+    },
+    "alert_count": {
+      "type": "integer"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time"
     }
   }
 }

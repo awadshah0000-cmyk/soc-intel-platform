@@ -16,6 +16,8 @@ import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
+from services.ioc.cache import get_cached_result, set_cached_result
+
 logger = logging.getLogger(__name__)
 
 # ── Supported threat intel sources ────────────────────────────────────
@@ -168,6 +170,7 @@ def check_single_ioc(
 ) -> IOCConsensusResult:
     """Check a single IOC value against all (or specified) sources.
 
+    Uses cached results when available to avoid redundant lookups.
     Returns a consensus result with per-source breakdown.
     """
     ioc_type = _infer_ioc_type(ioc_value)
@@ -175,9 +178,24 @@ def check_single_ioc(
 
     results: list[IOCCheckResult] = []
     for source_name in sources_to_check:
+        # Check cache first
+        cached = get_cached_result(ioc_value, source_name)
+        if cached is not None:
+            results.append(IOCCheckResult(**cached))
+            continue
+
         checker = _SOURCE_CHECKERS.get(source_name)
         if checker:
             result = checker(ioc_value, ioc_type)
+            # Cache for future lookups
+            set_cached_result(ioc_value, source_name, {
+                "ioc_value": result.ioc_value,
+                "source": result.source,
+                "verdict": result.verdict,
+                "confidence": result.confidence,
+                "raw_data": result.raw_data,
+                "error": result.error,
+            })
             results.append(result)
 
     return _aggregate_results(ioc_value, results)

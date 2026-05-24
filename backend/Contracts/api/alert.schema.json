@@ -1,18 +1,46 @@
 {
   "type": "object",
-  "required": ["id", "severity", "source", "timestamp"],
+  "required": ["alert_id", "incident_id", "fingerprint", "priority_score", "triage_level", "entity_count", "is_new_incident"],
   "properties": {
-    "id": {
-      "type": "string"
+    "alert_id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Unique created alert identifier"
     },
-    "severity": {
-      "type": "string"
+    "incident_id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Incident the alert was correlated into"
     },
-    "source": {
-      "type": "string"
+    "fingerprint": {
+      "type": "string",
+      "description": "SHA-256 deduplication fingerprint"
     },
-    "timestamp": {
-      "type": "string"
+    "priority_score": {
+      "type": "number",
+      "description": "Computed triage priority (0-100)"
+    },
+    "triage_level": {
+      "type": "string",
+      "enum": ["low", "medium", "high", "critical"],
+      "description": "Triage level mapped from priority_score"
+    },
+    "entity_count": {
+      "type": "integer",
+      "description": "Number of extracted entities"
+    },
+    "is_new_incident": {
+      "type": "boolean",
+      "description": "Whether a new incident was created"
     }
+  },
+  "example": {
+    "alert_id": "uuid-...",
+    "incident_id": "uuid-...",
+    "fingerprint": "abc123...",
+    "priority_score": 45.0,
+    "triage_level": "medium",
+    "entity_count": 3,
+    "is_new_incident": true
   }
 }

@@ -20,7 +20,7 @@ Core:
 - entities
 - alert_entity_map
 - decisions
-- feedback_rules
+- dlq_entries
 - ioc_results
 
 ---

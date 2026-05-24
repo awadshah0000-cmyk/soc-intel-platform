@@ -3,10 +3,27 @@
   "required": ["event", "payload"],
   "properties": {
     "event": {
-      "type": "string"
+      "type": "string",
+      "enum": ["alert.created", "alert.updated", "incident.updated", "decision.recorded"],
+      "description": "Event type identifier"
     },
     "payload": {
-      "type": "object"
+      "type": "object",
+      "description": "Event-specific data payload"
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "description": "ISO 8601 timestamp of the event"
     }
+  },
+  "example": {
+    "event": "alert.created",
+    "payload": {
+      "alert_id": "uuid-...",
+      "source": "wazuh",
+      "severity": "high"
+    },
+    "timestamp": "2026-05-21T10:30:00Z"
   }
 }

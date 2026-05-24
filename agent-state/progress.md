@@ -84,12 +84,45 @@ Status: COMPLETED ✓
 - No WebSocket streaming
 - No frontend features
 
+## [2026-05-21] Phase 3 — Entity Registry
+Status: COMPLETED ✓
+
+### What was done
+- `services/entities/registry.py` — entity search, profile, timeline queries
+- `GET /api/routes/entities` — search/filter entities with pagination
+- `GET /api/routes/entities/{entity_id}` — full profile with alerts + incidents
+- `GET /api/routes/entities/{entity_id}/timeline` — chronological alert history
+- 11 integration tests covering all endpoints
+
+### Verification Results
+- All 87 tests pass ✅ (11 new entity registry tests)
+- Code review passed ✅
+
+---
+
+## [2026-05-21] Phase 4 — Analyst Triage Queue
+Status: COMPLETED ✓
+
+### What was done
+- `services/incidents/queue.py` — incident list service with filters, sort, pagination
+- `GET /api/routes/incidents` — analyst triage queue endpoint
+  - Filters: status, severity, search (title)
+  - Sort: created_at, updated_at, severity, confidence_score, alert_count
+  - Pagination: limit (1-100), offset
+  - Response: alert_count, entity_count, top_severity, last_decision
+- `tests/conftest.py` — shared client fixture extracted
+- 11 integration tests
+
+### Verification Results
+- All 98 tests pass ✅ (+11 new triage queue tests)
+- Code review passed — no lazy loading issues, clean patterns ✅
+
+---
+
 ## Completed Milestones
 
 - [2026-05-21] **Phase 0 — Project Foundation** ✅
-  Foundational files, backend skeleton, frontend skeleton, Docker setup, health endpoint verified.
-- [2026-05-23] **Phase 1 — Core Backend Operational Pipeline** ✅
-  5 services, 2 API endpoints, 46 tests, full ingest→investigate→decide flow
-- [2026-05-21] **Phase 2 — IOC Enrichment Engine** ✅
-  IOC service with deterministic consensus logic, Celery task, wired into ingest pipeline, scoring uses actual IOC data
-  76 tests total (+30 new IOC tests)
+- [2026-05-23] **Phase 1 — Core Pipeline** ✅
+- [2026-05-21] **Phase 2 — IOC Enrichment** ✅
+- [2026-05-21] **Phase 3 — Entity Registry** ✅
+- [2026-05-21] **Phase 4 — Analyst Triage Queue** ✅

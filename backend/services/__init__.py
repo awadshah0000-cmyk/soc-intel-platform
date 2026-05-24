@@ -12,6 +12,11 @@ from services.ioc import (
     ioc_checker_pipeline,
     IOCConsensusResult,
 )
+from services.dlq import (
+    list_dlq_entries,
+    record_dlq_entry,
+    resolve_dlq_entry,
+)
 
 __all__ = [
     "NormalizedEvent",
@@ -28,4 +33,7 @@ __all__ = [
     "extract_ioc_values_from_entities",
     "ioc_checker_pipeline",
     "IOCConsensusResult",
+    "list_dlq_entries",
+    "record_dlq_entry",
+    "resolve_dlq_entry",
 ]

@@ -42,6 +42,35 @@
 - All 76 tests pass ✅ (46 existing + 30 new)
 - Code review passed — deterministic, no AI, no fabricated intelligence ✅
 
+## [0.5.0] — 2026-05-21 — Analyst Triage Queue
+
+### Added
+- **GET /api/routes/incidents** — paginated, filterable, sortable incident queue
+  - Filters: status, severity, search (title)
+  - Sort: created_at, updated_at, severity, confidence_score, alert_count
+  - Pagination: limit (1-100), offset
+  - Response includes alert_count, entity_count, top_severity, last_decision
+  - Invalid filters return 422
+- **`services/incidents/queue.py`** — incident list service with:
+  - Separate entity count query (avoids MissingGreenlet from lazy loading)
+  - Pre-formatted queue item dicts with computed fields
+  - Case-based severity sorting
+- **`tests/test_triage_queue.py`** — 11 integration tests
+  - Search, filter by status/severity, sort by created_at/severity
+  - Pagination (limit/offset), item shape validation
+  - Invalid filter handling (422)
+
+### Changed
+- `backend/schemas/incident.py` — added `IncidentQueueItem`, `IncidentQueueResponse`
+- `backend/api/routes/incidents.py` — new route file
+- `services/incidents/__init__.py` — new service package
+- `backend/tests/conftest.py` — shared `client` fixture (extracted from test_routes.py)
+- `backend/api/__init__.py`, `app/main.py`, `schemas/__init__.py` — wiring
+
+### Verified
+- All 98 tests pass ✅ (+11 new triage queue tests)
+- Code review passed — clean, no dead code, no lazy loading issues ✅
+
 ## [0.2.0] — 2026-05-23 — Phase 1: Core Backend Pipeline
 
 ### Added

@@ -1,11 +1,17 @@
+from api.routes.auth import router as auth_router
+from api.routes.decisions import router as decision_router
+from api.routes.dlq import router as dlq_router
+from api.routes.entities import router as entity_router
+from api.routes.incidents import router as incident_router
 from api.routes.ingest import router as ingest_router
 from api.routes.investigation import router as investigation_router
-from api.routes.decisions import router as decision_router
-from api.routes.entities import router as entity_router
 
 __all__ = [
+    "auth_router",
+    "decision_router",
+    "dlq_router",
+    "entity_router",
+    "incident_router",
     "ingest_router",
     "investigation_router",
-    "decision_router",
-    "entity_router",
 ]

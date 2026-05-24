@@ -19,7 +19,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from db.session import get_db
 from models.decision import Decision
 from models.incident import Incident
+from models.user import User
 from schemas.decision import DecisionCreate, DecisionResponse
+from services.auth import require_role
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +45,7 @@ async def record_decision(
     incident_id: str,
     decision: DecisionCreate,
     db: AsyncSession = Depends(get_db),
+    _user: User = Depends(require_role("analyst")),
 ) -> DecisionResponse:
     """Record an immutable analyst decision on an incident.
 
@@ -88,10 +91,13 @@ async def record_decision(
     await db.refresh(dec)
 
     logger.info(
-        "Decision recorded: incident=%s action=%s analyst=%s",
-        incident_id,
-        decision.action,
-        decision.analyst_id,
+        "Decision recorded",
+        extra={
+            "event": "decision.recorded",
+            "incident_id": incident_id,
+            "action": decision.action,
+            "analyst_id": decision.analyst_id,
+        },
     )
 
     return DecisionResponse(

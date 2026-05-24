@@ -29,6 +29,33 @@ class IncidentResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class IncidentQueueItem(BaseModel):
+    """Summary of an incident for the analyst triage queue."""
+
+    id: str
+    title: str
+    description: str | None = None
+    status: str
+    severity: str
+    confidence_score: float = 0.0
+    alert_count: int = 0
+    entity_count: int = 0
+    top_severity: str | None = None
+    last_decision: dict | None = None
+    latest_alert_at: str | None = None
+    created_at: str | None = None
+    updated_at: str | None = None
+
+
+class IncidentQueueResponse(BaseModel):
+    """Paginated response for the incident triage queue."""
+
+    items: list[IncidentQueueItem]
+    total: int
+    limit: int
+    offset: int
+
+
 class IncidentDetail(IncidentResponse):
     """Full incident detail including related alerts, entities, and decisions."""
 

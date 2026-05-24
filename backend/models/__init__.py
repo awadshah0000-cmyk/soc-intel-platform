@@ -6,7 +6,8 @@ from models.entity import Entity, AlertEntityMap
 from models.decision import Decision
 from models.enrichment import EnrichedAlert
 from models.ioc import IOCResult
-from models.feedback import FeedbackRule
+from models.dlq_entry import DLQEntry
+from models.user import User
 
 __all__ = [
     "Alert",
@@ -17,5 +18,6 @@ __all__ = [
     "Decision",
     "EnrichedAlert",
     "IOCResult",
-    "FeedbackRule",
+    "DLQEntry",
+    "User",
 ]

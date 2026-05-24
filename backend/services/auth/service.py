@@ -1,6 +1,6 @@
 """Auth service — password hashing, JWT creation, token validation.
 
-Uses passlib (bcrypt) for password hashing and python-jose for JWT.
+Uses bcrypt for password hashing and python-jose for JWT.
 All operations are pure functions — no DB access in this module.
 """
 
@@ -9,23 +9,21 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 from jose import JWTError, jwt
-from passlib.context import CryptContext
+import bcrypt
 
 from core.config import settings
 
 # ── Password hashing ───────────────────────────────────────────────────
 
-_pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
-
 
 def hash_password(password: str) -> str:
     """Hash a plaintext password using bcrypt."""
-    return _pwd_context.hash(password)
+    return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
 
 
 def verify_password(plain: str, hashed: str) -> bool:
     """Verify a plaintext password against a bcrypt hash."""
-    return _pwd_context.verify(plain, hashed)
+    return bcrypt.checkpw(plain.encode("utf-8"), hashed.encode("utf-8"))
 
 
 # ── JWT creation & validation ─────────────────────────────────────────

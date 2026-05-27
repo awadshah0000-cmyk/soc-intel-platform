@@ -1,5 +1,6 @@
 "use client";
 
+import { useState, useEffect } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -10,6 +11,7 @@ import {
   Eye,
   Siren,
 } from "lucide-react";
+import { getIncidents } from "@/lib/api";
 
 interface MetricCardProps {
   label: string;
@@ -77,48 +79,86 @@ function MetricCard({
 }
 
 export default function ThreatTelemetry() {
+  const [metrics, setMetrics] = useState({
+    total: 0,
+    critical: 0,
+    investigating: 0,
+  });
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const fetchMetrics = () => {
+    setLoading(true);
+    Promise.all([
+      getIncidents({ limit: 1 }),
+      getIncidents({ severity: "critical", limit: 1 }),
+      getIncidents({ status: "under_investigation", limit: 1 }),
+    ])
+      .then(([all, critical, investigating]) => {
+        setMetrics({
+          total: all.total,
+          critical: critical.total,
+          investigating: investigating.total,
+        });
+        setError(null);
+      })
+      .catch((err) => {
+        setError(err instanceof Error ? err.message : "Failed to load metrics");
+      })
+      .finally(() => setLoading(false));
+  };
+
+  useEffect(() => {
+    fetchMetrics();
+  }, []);
+
   return (
     <div>
-      <div className="flex items-center gap-2 mb-4">
-        <Activity className="h-5 w-5 text-emerald-400" />
-        <h2 className="text-sm font-semibold text-soc-100">
-          Threat Telemetry
-        </h2>
+      <div className="flex items-center justify-between gap-2 mb-4">
+        <div className="flex items-center gap-2">
+          <Activity className="h-5 w-5 text-emerald-400" />
+          <h2 className="text-sm font-semibold text-soc-100">
+            Threat Telemetry
+          </h2>
+          {loading && (
+            <div className="h-3 w-3 animate-spin rounded-full border border-soc-600 border-t-soc-300" />
+          )}
+          {error && (
+            <button
+              onClick={fetchMetrics}
+              className="text-xs text-red-400 hover:text-red-300"
+            >
+              Retry
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <MetricCard
-          label="Total Incidents (24h)"
-          value={284}
-          change={12}
-          trend="up"
+          label="Total Incidents"
+          value={metrics.total}
           icon={<AlertTriangle className="h-4 w-4" />}
           accent="border-amber-500/20"
         />
 
         <MetricCard
           label="Critical Alerts"
-          value={23}
-          change={8}
-          trend="up"
+          value={metrics.critical}
           icon={<Siren className="h-4 w-4" />}
           accent="border-red-500/20"
         />
 
         <MetricCard
           label="Active Investigations"
-          value={47}
-          change={-5}
-          trend="down"
+          value={metrics.investigating}
           icon={<Eye className="h-4 w-4" />}
           accent="border-blue-500/20"
         />
 
         <MetricCard
-          label="IOC Hits (Malicious)"
-          value={156}
-          change={23}
-          trend="up"
+          label="Open / Escalated"
+          value={metrics.total - metrics.investigating}
           icon={<ShieldAlert className="h-4 w-4" />}
           accent="border-purple-500/20"
         />

@@ -14,12 +14,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Coroutine
 
 import httpx
 
 from services.ioc.cache import get_cached_result, set_cached_result
+from services.observability import IOC_CHECKS_TOTAL, IOC_DURATION_SECONDS, IOC_CONSENSUS_DISTRIBUTION
 
 logger = logging.getLogger(__name__)
 
@@ -210,7 +212,10 @@ async def check_single_ioc(
             })
             results.append(result)
 
-    return _aggregate_results(ioc_value, results)
+    aggregated = _aggregate_results(ioc_value, results)
+    # Record IOC consensus metric
+    IOC_CONSENSUS_DISTRIBUTION.labels(verdict=aggregated.consensus_verdict).inc()
+    return aggregated
 
 
 async def check_iocs_for_alert(
@@ -313,6 +318,10 @@ def _aggregate_results(
     suspicious = sum(1 for r in results if r.verdict == VERDICT_SUSPICIOUS)
     clean = sum(1 for r in results if r.verdict == VERDICT_CLEAN)
     total_checked = len(results)
+
+    # Record per-source metrics
+    for r in results:
+        IOC_CHECKS_TOTAL.labels(source=r.source, verdict=r.verdict).inc()
 
     # Consensus: simple majority of non-unknown verdicts
     non_unknown = total_checked - sum(1 for r in results if r.verdict == VERDICT_UNKNOWN)

@@ -2,7 +2,7 @@ services:
   postgres:
     image: postgres:16-alpine
     environment:
-      POSTGRES_DB: soc_intel
+      POSTGRES_DB: socdb
       POSTGRES_USER: soc_intel
       POSTGRES_PASSWORD: soc_intel_dev
     ports:
@@ -10,7 +10,7 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U soc_intel"]
+      test: [ "CMD-SHELL", "pg_isready -U soc_intel -d socdb" ]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -20,7 +20,7 @@ services:
     ports:
       - "6379:6379"
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: [ "CMD", "redis-cli", "ping" ]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -32,19 +32,14 @@ services:
       - "8000:8000"
     environment:
       - PYTHONUNBUFFERED=1
-      - DATABASE_URL=postgresql+asyncpg://soc_intel:soc_intel_dev@postgres:5432/soc_intel
+      - DATABASE_URL=postgresql+asyncpg://soc_intel:soc_intel_dev@postgres:5432/socdb
       - REDIS_URL=redis://redis:6379/0
+      - JWT_SECRET=BATMAN_SUPER_SECURE_SOC_TOKEN_KEY_2026_PRODUCTION_HARDENED
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request, json; r = urllib.request.urlopen('http://localhost:8000/health'); assert r.status == 200; assert json.loads(r.read())['status'] == 'ok'"]
-      interval: 10s
-      timeout: 5s
-      retries: 3
-      start_period: 10s
 
   celery_worker:
     build:
@@ -52,8 +47,9 @@ services:
     command: celery -A workers.celery_app worker --loglevel=info
     environment:
       - PYTHONUNBUFFERED=1
-      - DATABASE_URL=postgresql+asyncpg://soc_intel:soc_intel_dev@postgres:5432/soc_intel
+      - DATABASE_URL=postgresql+asyncpg://soc_intel:soc_intel_dev@postgres:5432/socdb
       - REDIS_URL=redis://redis:6379/0
+      - JWT_SECRET=BATMAN_SUPER_SECURE_SOC_TOKEN_KEY_2026_PRODUCTION_HARDENED
     depends_on:
       postgres:
         condition: service_healthy
@@ -63,10 +59,15 @@ services:
   frontend:
     build:
       context: ./frontend-next
+    command: npm run dev -- -H 0.0.0.0
+
     ports:
       - "3000:3000"
+    stdin_open: true
+    tty: true
     depends_on:
       - backend
 
 volumes:
   postgres_data:
+

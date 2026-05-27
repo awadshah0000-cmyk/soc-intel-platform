@@ -13,7 +13,10 @@ All scores are traceable to their inputs.
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
+
+from services.observability import SCORING_DURATION_SECONDS, SCORING_DISTRIBUTION
 
 # ── Severity weights ──────────────────────────────────────────────────
 
@@ -65,6 +68,7 @@ def compute_triage_score(inputs: ScoreInput) -> ScoreOutput:
 
     Each input component is documented in the returned ``breakdown`` dict.
     """
+    _start = time.monotonic()
     breakdown: dict[str, float] = {}
 
     # 1. Base severity score
@@ -102,6 +106,9 @@ def compute_triage_score(inputs: ScoreInput) -> ScoreOutput:
         if priority_score >= threshold:
             triage_level = level
             break
+
+    SCORING_DURATION_SECONDS.observe(time.monotonic() - _start)
+    SCORING_DISTRIBUTION.observe(priority_score)
 
     return ScoreOutput(
         priority_score=round(priority_score, 1),

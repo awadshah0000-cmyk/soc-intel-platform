@@ -8,6 +8,7 @@ Correlates alerts into incidents based on:
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
@@ -17,6 +18,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from models.alert import Alert
 from models.entity import AlertEntityMap, Entity
 from models.incident import Incident
+
+from services.observability import CORRELATION_DURATION_SECONDS, CORRELATION_RESULTS_TOTAL
 
 
 # Default correlation window — alerts sharing entities within this window
@@ -31,6 +34,15 @@ class CorrelationResult:
     matched_incident_id: str | None
     matched_incident: Incident | None
     is_new_incident: bool
+
+    @property
+    def result_type(self) -> str:
+        """Return a label describing how this result was reached."""
+        if self.is_new_incident:
+            return "new_incident"
+        if self.matched_incident_id:
+            return "match_existing"
+        return "new_incident"
 
 
 async def correlate_for_incident(
@@ -52,11 +64,15 @@ async def correlate_for_incident(
 
     Returns a ``CorrelationResult`` with the matched incident (if any).
     """
+    _start = time.monotonic()
     now = event_timestamp or datetime.now(timezone.utc)
     window_start = now - timedelta(minutes=window_minutes)
 
+    # Result object updated by each strategy
+    result: CorrelationResult | None = None
+
     # ── Strategy 1: fingerprint match ─────────────────────────────────
-    if fingerprint:
+    if result is None and fingerprint:
         stmt = (
             select(Alert)
             .where(Alert.fingerprint == fingerprint)
@@ -65,23 +81,22 @@ async def correlate_for_incident(
             .order_by(Alert.created_at.desc())
             .limit(1)
         )
-        result = await db.execute(stmt)
-        match = result.scalar_one_or_none()
+        r = await db.execute(stmt)
+        match = r.scalar_one_or_none()
 
         if match and match.incident_id:
             incident_stmt = select(Incident).where(Incident.id == match.incident_id)
             incident_result = await db.execute(incident_stmt)
             incident = incident_result.scalar_one_or_none()
             if incident and incident.status == "open":
-                return CorrelationResult(
+                result = CorrelationResult(
                     matched_incident_id=incident.id,
                     matched_incident=incident,
                     is_new_incident=False,
                 )
 
     # ── Strategy 2: entity overlap ────────────────────────────────────
-    if entity_ids:
-        # Find alerts in the time window that share at least one entity
+    if result is None and entity_ids:
         overlap_stmt = (
             select(Alert.id)
             .join(AlertEntityMap, AlertEntityMap.alert_id == Alert.id)
@@ -103,15 +118,23 @@ async def correlate_for_incident(
                 inc_result = await db.execute(inc_stmt)
                 incident = inc_result.scalar_one_or_none()
                 if incident and incident.status == "open":
-                    return CorrelationResult(
+                    result = CorrelationResult(
                         matched_incident_id=incident.id,
                         matched_incident=incident,
                         is_new_incident=False,
                     )
+                    break
 
     # ── No match — caller should create a new incident ────────────────
-    return CorrelationResult(
-        matched_incident_id=None,
-        matched_incident=None,
-        is_new_incident=True,
-    )
+    if result is None:
+        result = CorrelationResult(
+            matched_incident_id=None,
+            matched_incident=None,
+            is_new_incident=True,
+        )
+
+    # ── Record correlation metrics (always runs once) ─────────────────
+    CORRELATION_DURATION_SECONDS.observe(time.monotonic() - _start)
+    CORRELATION_RESULTS_TOTAL.labels(result_type=result.result_type).inc()
+
+    return result

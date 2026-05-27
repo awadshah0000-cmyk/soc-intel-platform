@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -22,6 +22,11 @@ from models.incident import Incident
 from models.user import User
 from schemas.decision import DecisionCreate, DecisionResponse
 from services.auth import require_role
+from services.audit.service import AuditService
+from services.notification import get_notification_service
+from core.config import settings
+from services.ratelimit import limiter
+from services.observability import INCIDENT_OPERATIONS_TOTAL
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +46,9 @@ _INCIDENT_ACTION_MAP: dict[str, str] = {
     response_model=DecisionResponse,
     status_code=status.HTTP_201_CREATED,
 )
+@limiter.limit(settings.rate_limit_ingest)
 async def record_decision(
+    request: Request,
     incident_id: str,
     decision: DecisionCreate,
     db: AsyncSession = Depends(get_db),
@@ -77,6 +84,7 @@ async def record_decision(
         )
 
     # ── Record decision (immutable, append-only) ─────────────────────
+    old_status = incident.status
     dec = Decision(
         incident_id=incident.id,
         action=decision.action,
@@ -89,6 +97,40 @@ async def record_decision(
     incident.status = new_status
     await db.commit()
     await db.refresh(dec)
+
+    # ── Audit trail ─────────────────────────────────────────────────────
+    audit = AuditService(request=request)
+    await audit.log(
+        db,
+        action="decision.recorded",
+        target_type="incident",
+        target_id=incident.id,
+        old_value={"status": old_status},
+        new_value={"status": new_status, "action": decision.action, "reason": decision.reason},
+        actor_id=_user.id,
+        actor_email=_user.email,
+        success=True,
+    )
+
+    # ── Notification trigger ─────────────────────────────────────────────
+    try:
+        if decision.action == "escalate":
+            notifier = get_notification_service()
+            await notifier.notify_escalation(
+                db,
+                incident_id=incident.id,
+                title=incident.title,
+                action=decision.action,
+                reason=decision.reason,
+                analyst=_user.display_name or _user.email,
+            )
+    except Exception:
+        logger.exception("Escalation notification failed (best-effort)")
+
+    # ── Record operation metric ────────────────────────────────────────
+    if decision.action == "escalate":
+        INCIDENT_OPERATIONS_TOTAL.labels(operation="escalated").inc()
+    INCIDENT_OPERATIONS_TOTAL.labels(operation="decision_recorded").inc()
 
     logger.info(
         "Decision recorded",

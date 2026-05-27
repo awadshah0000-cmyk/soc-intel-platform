@@ -14,6 +14,8 @@ from typing import Any
 
 from fastapi import WebSocket
 
+from services.observability import WS_CONNECTIONS_ACTIVE, WS_CONNECTIONS_TOTAL, WS_MESSAGES_BROADCAST_TOTAL
+
 logger = logging.getLogger(__name__)
 
 
@@ -49,6 +51,8 @@ class ConnectionManager:
         cid = client_id or str(uuid.uuid4())
         await websocket.accept()
         self._connections[cid] = websocket
+        WS_CONNECTIONS_ACTIVE.set(self.active_count)
+        WS_CONNECTIONS_TOTAL.labels(event_type="connect").inc()
         logger.info(
             "WebSocket client connected",
             extra={"event": "ws.connect", "client_id": cid, "total": self.active_count},
@@ -60,6 +64,8 @@ class ConnectionManager:
         for cid, ws in list(self._connections.items()):
             if ws is websocket:
                 del self._connections[cid]
+                WS_CONNECTIONS_ACTIVE.set(self.active_count)
+                WS_CONNECTIONS_TOTAL.labels(event_type="disconnect").inc()
                 logger.info(
                     "WebSocket client disconnected",
                     extra={"event": "ws.disconnect", "client_id": cid, "total": self.active_count},
@@ -86,11 +92,14 @@ class ConnectionManager:
 
         for cid in dead:
             self._connections.pop(cid, None)
+            WS_CONNECTIONS_ACTIVE.set(self.active_count)
+            WS_CONNECTIONS_TOTAL.labels(event_type="disconnect").inc()
             logger.info(
                 "Removed stale WebSocket client",
                 extra={"event": "ws.stale", "client_id": cid, "total": self.active_count},
             )
 
+        WS_MESSAGES_BROADCAST_TOTAL.inc(sent)
         return sent
 
 

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -31,6 +31,10 @@ from services.auth import (
     hash_password,
     verify_password,
 )
+from services.audit.service import AuditService
+from core.config import settings
+from services.ratelimit import limiter
+from services.observability import AUTH_OPERATIONS_TOTAL
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +46,9 @@ router = APIRouter(prefix="/api/routes/auth", tags=["auth"])
     response_model=UserResponse,
     status_code=status.HTTP_201_CREATED,
 )
+@limiter.limit(settings.rate_limit_auth)
 async def register(
+    request: Request,
     payload: RegisterRequest,
     db: AsyncSession = Depends(get_db),
 ) -> UserResponse:
@@ -72,6 +78,21 @@ async def register(
     await db.commit()
     await db.refresh(user)
 
+    # ── Audit trail ─────────────────────────────────────────────────────
+    audit = AuditService(request=request)
+    await audit.log(
+        db,
+        action="auth.register",
+        target_type="user",
+        target_id=user.id,
+        new_value={"email": user.email, "role": user.role},
+        actor_id=user.id,
+        actor_email=user.email,
+        success=True,
+    )
+
+    AUTH_OPERATIONS_TOTAL.labels(operation="register", result="success").inc()
+
     logger.info(
         "User registered",
         extra={
@@ -93,7 +114,9 @@ async def register(
 
 
 @router.post("/login", response_model=TokenResponse)
+@limiter.limit(settings.rate_limit_auth)
 async def login(
+    request: Request,
     payload: LoginRequest,
     db: AsyncSession = Depends(get_db),
 ) -> TokenResponse:
@@ -124,6 +147,21 @@ async def login(
         subject=user.id,
         role=user.role,
     )
+
+    # ── Audit trail ─────────────────────────────────────────────────────
+    audit = AuditService(request=request)
+    await audit.log(
+        db,
+        action="auth.login",
+        target_type="user",
+        target_id=user.id,
+        new_value={"email": user.email, "role": user.role},
+        actor_id=user.id,
+        actor_email=user.email,
+        success=True,
+    )
+
+    AUTH_OPERATIONS_TOTAL.labels(operation="login", result="success").inc()
 
     logger.info(
         "User logged in",

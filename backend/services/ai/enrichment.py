@@ -39,6 +39,7 @@ from typing import Any
 import httpx
 
 from core.config import settings
+from services.observability import AI_ENRICHMENT_TOTAL, AI_ENRICHMENT_DURATION_SECONDS, AI_TOKENS_CONSUMED_TOTAL
 
 logger = logging.getLogger(__name__)
 
@@ -187,7 +188,7 @@ def _build_user_prompt(inputs: AIEnrichmentInput) -> str:
 # ── OpenRouter HTTP client ──────────────────────────────────────────────
 
 
-def _call_openrouter(
+async def _call_openrouter(
     system_prompt: str,
     user_prompt: str,
     *,
@@ -195,14 +196,14 @@ def _call_openrouter(
     max_tokens: int | None = None,
     timeout_seconds: int | None = None,
 ) -> dict[str, Any]:
-    """Call the OpenRouter chat completions API with a timeout.
+    """Call the OpenRouter chat completions API asynchronously with a timeout.
 
     Returns the parsed JSON response body on success.
 
     Raises:
         httpx.TimeoutException: If the request exceeds the timeout.
         httpx.HTTPStatusError: If the API returns a non-2xx status.
-        ValueError: If the response cannot be parsed.
+        httpx.RequestError: For other network-level errors.
     """
     api_key = settings.openrouter_api_key
     if not api_key:
@@ -229,8 +230,8 @@ def _call_openrouter(
 
     timeout = httpx.Timeout(timeout_seconds or settings.openrouter_timeout_seconds)
 
-    with httpx.Client(timeout=timeout) as client:
-        response = client.post(url, headers=headers, json=payload)
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        response = await client.post(url, headers=headers, json=payload)
         response.raise_for_status()
         return response.json()
 
@@ -270,13 +271,13 @@ def _parse_openrouter_response(
 # ── Public API ─────────────────────────────────────────────────────────
 
 
-def generate_ai_summary(inputs: AIEnrichmentInput) -> AIEnrichmentOutput:
+async def generate_ai_summary(inputs: AIEnrichmentInput) -> AIEnrichmentOutput:
     """Generate a non-authoritative AI summary for a security event.
 
-    This function:
+    This async function:
     1. Builds a constrained system prompt that limits the LLM to
        non-authoritative actions (summarize, explain, suggest).
-    2. Calls the OpenRouter API with a strict timeout.
+    2. Calls the OpenRouter API asynchronously with a strict timeout.
     3. Returns a structured ``AIEnrichmentOutput`` with the summary,
        a non-authoritative label, and a legal disclaimer.
 
@@ -292,9 +293,8 @@ def generate_ai_summary(inputs: AIEnrichmentInput) -> AIEnrichmentOutput:
             severity="high",
             title="Suspicious PowerShell execution",
             entities=[{"entity_type": "ip", "value": "10.0.0.5"}],
-            ioc_verdict="suspicious",
         )
-        result = generate_ai_summary(inputs)
+        result = await generate_ai_summary(inputs)
         print(result.summary)   # LLM-generated text
         print(result.label)     # "🤖 AI-generated (non-authoritative)"
         print(result.disclaimer)  # Legal disclaimer
@@ -313,16 +313,18 @@ def generate_ai_summary(inputs: AIEnrichmentInput) -> AIEnrichmentOutput:
         },
     )
 
-    # ── Step 2: Call OpenRouter ───────────────────────────────────────
+    # ── Step 2: Call OpenRouter (async) ───────────────────────────────
     try:
         model = settings.openrouter_model
-        raw_response = _call_openrouter(
+        raw_response = await _call_openrouter(
             system_prompt=_AI_SYSTEM_PROMPT,
             user_prompt=user_prompt,
             model=model,
         )
     except httpx.TimeoutException:
         elapsed = int((datetime.now(timezone.utc) - start).total_seconds() * 1000)
+        AI_ENRICHMENT_TOTAL.labels(result="timeout").inc()
+        AI_ENRICHMENT_DURATION_SECONDS.observe(elapsed / 1000.0)
         logger.warning(
             "OpenRouter request timed out after %d ms", elapsed,
             extra={"event": "ai.enrichment.timeout", "alert_id": inputs.alert_id},
@@ -334,6 +336,8 @@ def generate_ai_summary(inputs: AIEnrichmentInput) -> AIEnrichmentOutput:
         )
     except httpx.HTTPStatusError as exc:
         elapsed = int((datetime.now(timezone.utc) - start).total_seconds() * 1000)
+        AI_ENRICHMENT_TOTAL.labels(result="http_error").inc()
+        AI_ENRICHMENT_DURATION_SECONDS.observe(elapsed / 1000.0)
         logger.warning(
             "OpenRouter returned HTTP %s", exc.response.status_code,
             extra={
@@ -349,6 +353,8 @@ def generate_ai_summary(inputs: AIEnrichmentInput) -> AIEnrichmentOutput:
         )
     except httpx.RequestError as exc:
         elapsed = int((datetime.now(timezone.utc) - start).total_seconds() * 1000)
+        AI_ENRICHMENT_TOTAL.labels(result="request_error").inc()
+        AI_ENRICHMENT_DURATION_SECONDS.observe(elapsed / 1000.0)
         logger.warning(
             "OpenRouter request failed: %s", exc,
             extra={"event": "ai.enrichment.request_error", "alert_id": inputs.alert_id},
@@ -362,6 +368,7 @@ def generate_ai_summary(inputs: AIEnrichmentInput) -> AIEnrichmentOutput:
     # ── Step 3: Handle non-exceptional errors (e.g. missing API key) ──
     if "error" in raw_response:
         err_msg = raw_response["error"]
+        AI_ENRICHMENT_TOTAL.labels(result="api_key_unconfigured").inc()
         logger.warning(
             "AI enrichment skipped: %s", err_msg,
             extra={"event": "ai.enrichment.skipped", "alert_id": inputs.alert_id},
@@ -375,6 +382,16 @@ def generate_ai_summary(inputs: AIEnrichmentInput) -> AIEnrichmentOutput:
     # ── Step 4: Parse response ────────────────────────────────────────
     elapsed = int((datetime.now(timezone.utc) - start).total_seconds() * 1000)
     summary_text, tokens_used = _parse_openrouter_response(raw_response)
+
+    if not summary_text:
+        AI_ENRICHMENT_TOTAL.labels(result="parse_error").inc()
+    else:
+        AI_ENRICHMENT_TOTAL.labels(result="success").inc()
+
+    AI_ENRICHMENT_DURATION_SECONDS.observe(elapsed / 1000.0)
+
+    if tokens_used > 0:
+        AI_TOKENS_CONSUMED_TOTAL.labels(model=model).inc(tokens_used)
 
     logger.info(
         "AI enrichment complete",

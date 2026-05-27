@@ -42,6 +42,16 @@ export interface IncidentDecision {
   created_at: string | null;
 }
 
+export interface DecisionResponse {
+  id: string;
+  alert_id: string | null;
+  incident_id: string | null;
+  action: string;
+  analyst_id: string;
+  reason: string | null;
+  created_at: string | null;
+}
+
 export interface IncidentEntity {
   id: string;
   value: string;
@@ -135,4 +145,55 @@ export interface TelemetryMetric {
   trend: "up" | "down" | "neutral";
   icon?: string;
   severity?: Severity;
+}
+
+// ── Entity types ────────────────────────────────────────────────────
+
+export interface EntityResponse {
+  id: string;
+  value: string;
+  entity_type: string;
+  first_seen: string | null;
+  last_seen: string | null;
+  tags: Record<string, unknown> | null;
+}
+
+export interface EntitySearchResult {
+  items: EntityResponse[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface EntityAlertRef {
+  id: string;
+  source: string;
+  severity: Severity;
+  title: string | null;
+  fingerprint: string | null;
+  status: string;
+  confidence_score: number | null;
+  incident_id: string | null;
+  created_at: string | null;
+}
+
+export interface EntityIncidentRef {
+  id: string;
+  title: string;
+  status: IncidentStatus;
+  severity: Severity;
+  created_at: string | null;
+}
+
+export interface EntityProfile {
+  id: string;
+  value: string;
+  entity_type: string;
+  first_seen: string | null;
+  last_seen: string | null;
+  tags: Record<string, unknown> | null;
+  alerts: EntityAlertRef[];
+  incidents: EntityIncidentRef[];
+  alert_count: number;
+  incident_count: number;
 }

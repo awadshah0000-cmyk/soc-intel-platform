@@ -15,8 +15,13 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.dlq_entry import DLQEntry
+from services.observability import DLQ_ENTRIES_TOTAL, DLQ_RESOLVED_TOTAL, DLQ_SIZE
 
 logger = logging.getLogger(__name__)
+
+# Maximum number of automatic retry attempts before an entry is
+# flagged for manual review.
+MAX_RETRY_COUNT = 3
 
 
 async def record_dlq_entry(
@@ -53,6 +58,10 @@ async def record_dlq_entry(
     )
     db.add(entry)
     await db.flush()
+
+    # ── Metrics ───────────────────────────────────────────────────────
+    DLQ_ENTRIES_TOTAL.labels(source=source).inc()
+    DLQ_SIZE.inc()
 
     logger.error(
         "DLQ entry created id=%s source=%s error=%s",
@@ -116,5 +125,90 @@ async def resolve_dlq_entry(db: AsyncSession, entry_id: str) -> bool:
     if result.rowcount == 0:
         logger.warning("DLQ entry not found for resolve: %s", entry_id)
         return False
+    DLQ_RESOLVED_TOTAL.labels(method="manual").inc()
+    DLQ_SIZE.dec()
     logger.info("DLQ entry resolved: %s", entry_id)
     return True
+
+
+async def retry_dlq_entry(
+    db: AsyncSession,
+    entry_id: str,
+    reingest_callback=None,
+) -> tuple[bool, str]:
+    """Retry a DLQ entry by re-ingesting its payload.
+
+    Increments ``retry_count``.  If ``retry_count`` exceeds
+    ``MAX_RETRY_COUNT`` the entry is automatically marked as
+    resolved (requiring manual review).
+
+    Args:
+        db: Database session.
+        entry_id: The DLQ entry to retry.
+        reingest_callback: Optional async callable that takes
+            ``raw_payload`` and returns ``(success, message)``.
+            If ``None``, only the count is incremented.
+
+    Returns:
+        ``(success, message)``.
+    """
+    stmt = select(DLQEntry).where(DLQEntry.id == entry_id)
+    result = await db.execute(stmt)
+    entry = result.scalar_one_or_none()
+
+    if not entry:
+        return False, f"DLQ entry {entry_id} not found"
+
+    if entry.resolved:
+        return False, f"DLQ entry {entry_id} is already resolved"
+
+    new_count = entry.retry_count + 1
+
+    if reingest_callback:
+        try:
+            success, message = await reingest_callback(entry.raw_payload)
+            if not success:
+                DLQ_RESOLVED_TOTAL.labels(method="retry_failed").inc()
+                # Mark resolved on success
+                stmt_update = (
+                    update(DLQEntry)
+                    .where(DLQEntry.id == entry_id)
+                    .values(retry_count=new_count, resolved=True)
+                )
+                await db.execute(stmt_update)
+                await db.flush()
+                DLQ_RESOLVED_TOTAL.labels(method="retry_success").inc()
+                DLQ_SIZE.dec()
+                logger.info(
+                    "DLQ retry succeeded id=%s retry_count=%d",
+                    entry_id, new_count,
+                )
+                return True, f"Retry {new_count} succeeded: {message}"
+            else:
+                logger.warning(
+                    "DLQ retry failed id=%s retry_count=%d: %s",
+                    entry_id, new_count, message,
+                )
+        except Exception as exc:
+            message = f"Retry callback raised: {exc}"
+            logger.exception("DLQ retry callback error id=%s", entry_id)
+            new_count -= 1  # Don't count callback errors as retries
+            return False, message
+
+    # Update retry count and auto-resolve if over limit
+    auto_resolve = new_count >= MAX_RETRY_COUNT
+    stmt_update = (
+        update(DLQEntry)
+        .where(DLQEntry.id == entry_id)
+        .values(retry_count=new_count, resolved=auto_resolve)
+    )
+    await db.execute(stmt_update)
+    await db.flush()
+
+    if auto_resolve:
+        DLQ_RESOLVED_TOTAL.labels(method="auto").inc()
+        DLQ_SIZE.dec()
+
+    status = "auto-resolved (max retries exceeded)" if auto_resolve else f"retry_count={new_count}"
+    logger.info("DLQ retry recorded id=%s %s", entry_id, status)
+    return True, f"Retry recorded: {status}"

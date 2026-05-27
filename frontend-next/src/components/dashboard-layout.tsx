@@ -2,13 +2,17 @@
 
 import type { ReactNode } from "react";
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import {
   Shield,
   Bell,
   Activity,
   ChevronLeft,
   ChevronRight,
+  LogOut,
+  Target,
 } from "lucide-react";
+import { useAuth } from "@/lib/auth-context";
 
 interface DashboardLayoutProps {
   children: ReactNode;
@@ -23,7 +27,18 @@ export default function DashboardLayout({
   wsConnected,
   wsEventCount,
 }: DashboardLayoutProps) {
+  const router = useRouter();
+  const { user, logout } = useAuth();
   const [sidebarOpen, setSidebarOpen] = useState(true);
+
+  const initials = user?.display_name
+    ? user.display_name
+        .split(" ")
+        .map((n) => n[0])
+        .join("")
+        .toUpperCase()
+        .slice(0, 2)
+    : user?.email?.slice(0, 2).toUpperCase() || "OP";
 
   return (
     <div className="relative flex h-screen overflow-hidden">
@@ -95,15 +110,41 @@ export default function DashboardLayout({
 
             {/* Right: actions */}
             <div className="flex items-center gap-2">
-              <button className="relative rounded-lg border border-soc-700/50 bg-soc-800 p-2 text-soc-400 transition-colors hover:bg-soc-700 hover:text-soc-200">
-                <Bell className="h-4 w-4" />
-                <span className="absolute -right-0.5 -top-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-severity-critical text-[10px] font-bold text-white">
-                  3
-                </span>
+              {/* Entity Registry link */}
+              <button
+                onClick={() => router.push("/entities")}
+                className="rounded-lg border border-soc-700/50 bg-soc-800 p-2 text-soc-400 transition-colors hover:bg-soc-700 hover:text-soc-200"
+                title="Entity Registry"
+              >
+                <Target className="h-4 w-4" />
               </button>
-              <div className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-blue-500 to-indigo-500 text-xs font-semibold text-white">
-                OP
+
+              {/* User avatar + role */}
+              <div className="flex items-center gap-2 border-r border-soc-700/30 pr-3">
+                <div className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-blue-500 to-indigo-500 text-xs font-semibold text-white">
+                  {initials}
+                </div>
+                <div className="hidden sm:block">
+                  <p className="text-xs font-medium text-soc-200">
+                    {user?.display_name || user?.email || "Analyst"}
+                  </p>
+                  <p className="text-[10px] text-soc-500 capitalize">
+                    {user?.role || "analyst"}
+                  </p>
+                </div>
               </div>
+
+              {/* Logout */}
+              <button
+                onClick={() => {
+                  logout();
+                  router.push("/login");
+                }}
+                className="rounded-lg border border-soc-700/50 bg-soc-800 p-2 text-soc-400 transition-colors hover:bg-red-500/10 hover:text-red-400 hover:border-red-500/30"
+                title="Sign out"
+              >
+                <LogOut className="h-4 w-4" />
+              </button>
             </div>
           </div>
         </header>

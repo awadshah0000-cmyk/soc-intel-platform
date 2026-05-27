@@ -32,10 +32,27 @@ class Settings(BaseSettings):
     otx_api_key: str = ""
     urlscan_api_key: str = ""
 
+    # ── Notifications ────────────────────────────────────────────────────
+    slack_webhook_url: str = ""
+    slack_default_channel: str = "#soc-alerts"
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = "soc@localhost"
+
+    # ── Rate Limiting ─────────────────────────────────────────────────────
+    # Auth endpoints (login/register) get the strictest limit.
+    rate_limit_auth: str = "5/minute"
+    # Ingest and decision endpoints get a moderate limit.
+    rate_limit_ingest: str = "30/minute"
+    # General API endpoints.
+    rate_limit_default: str = "60/minute"
+
     # ── Application ───────────────────────────────────────────────────────
     app_name: str = "SOC Intel Platform"
     debug: bool = False
-    cors_origins: str = "*"
+    cors_origins: str = "http://localhost:3000"  # No wildcard in production — set to specific origin(s)
 
     model_config = {"env_file": ".env", "case_sensitive": False}
 

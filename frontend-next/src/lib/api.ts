@@ -2,6 +2,7 @@
 
 import type {
   CurrentUser,
+  DecisionResponse,
   IncidentDetail,
   IncidentQueueResponse,
   TokenResponse,
@@ -108,6 +109,96 @@ export async function getInvestigation(
 ): Promise<IncidentDetail> {
   return request<IncidentDetail>(
     `/api/routes/investigation/${incidentId}`,
+  );
+}
+
+// ── Entities ─────────────────────────────────────────────────────────
+
+export interface EntityQuery {
+  q?: string;
+  entity_type?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface EntityProfile {
+  id: string;
+  value: string;
+  entity_type: string;
+  first_seen: string | null;
+  last_seen: string | null;
+  tags: Record<string, unknown> | null;
+  alerts: Array<{
+    id: string;
+    source: string;
+    severity: string;
+    title: string | null;
+    fingerprint: string | null;
+    status: string;
+    confidence_score: number | null;
+    incident_id: string | null;
+    created_at: string | null;
+  }>;
+  incidents: Array<{
+    id: string;
+    title: string;
+    status: string;
+    severity: string;
+    created_at: string | null;
+  }>;
+  alert_count: number;
+  incident_count: number;
+}
+
+export interface EntitySearchResult {
+  items: Array<{
+    id: string;
+    value: string;
+    entity_type: string;
+    first_seen: string | null;
+    last_seen: string | null;
+    tags: Record<string, unknown> | null;
+  }>;
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export async function searchEntities(
+  query: EntityQuery = {},
+): Promise<EntitySearchResult> {
+  const params = new URLSearchParams();
+  Object.entries(query).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && v !== '') {
+      params.set(k, String(v));
+    }
+  });
+  const qs = params.toString();
+  return request<EntitySearchResult>(
+    `/api/routes/entities${qs ? `?${qs}` : ""}`,
+  );
+}
+
+export async function getEntityProfile(
+  entityId: string,
+): Promise<EntityProfile> {
+  return request<EntityProfile>(`/api/routes/entities/${entityId}`);
+}
+
+// ── Actions (Decisions) ─────────────────────────────────────────────
+
+export async function recordAction(
+  incidentId: string,
+  action: string,
+  analystId: string,
+  reason?: string,
+): Promise<DecisionResponse> {
+  return request<DecisionResponse>(
+    `/api/routes/investigation/${incidentId}/action`,
+    {
+      method: "POST",
+      body: JSON.stringify({ action, analyst_id: analystId, reason }),
+    },
   );
 }
 

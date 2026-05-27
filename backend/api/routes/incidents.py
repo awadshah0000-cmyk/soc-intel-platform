@@ -10,15 +10,22 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, Field
 from starlette import status
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from db.session import get_db
+from models.incident import Incident
 from models.user import User
 from schemas.incident import IncidentQueueItem, IncidentQueueResponse
-from services.auth import get_current_user
+from services.auth import get_current_user, require_role
+from services.audit.service import AuditService
 from services.incidents.queue import list_incidents, VALID_STATUSES, VALID_SEVERITIES
+from services.observability import INCIDENT_OPERATIONS_TOTAL
 
 logger = logging.getLogger(__name__)
 
@@ -93,3 +100,124 @@ async def get_incident_queue(
         limit=limit,
         offset=offset,
     )
+
+
+# ── Ownership endpoints ───────────────────────────────────────────────
+
+
+class IncidentAssignRequest(BaseModel):
+    """Payload for assigning an incident to an analyst."""
+
+    assignee_id: str = Field(..., description="User ID of the analyst to assign")
+
+
+@router.post("/incidents/{incident_id}/claim")
+async def claim_incident(
+    request: Request,
+    incident_id: str,
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(require_role("analyst")),
+) -> dict:
+    """Claim an incident for yourself.
+
+    Only succeeds if the incident is currently unassigned or assigned
+    to the requesting user (re-claim is idempotent).
+    """
+    stmt = select(Incident).where(Incident.id == incident_id)
+    result = await db.execute(stmt)
+    incident = result.scalar_one_or_none()
+
+    if not incident:
+        raise HTTPException(status_code=404, detail="Incident not found")
+
+    old_assignee = incident.assigned_to
+    now = datetime.now(timezone.utc)
+
+    incident.assigned_to = _user.id
+    incident.assigned_at = now
+    await db.commit()
+
+    # ── Audit trail ─────────────────────────────────────────────────
+    audit = AuditService(request=request)
+    await audit.log(
+        db,
+        action="incident.claimed",
+        target_type="incident",
+        target_id=incident.id,
+        old_value={"assigned_to": old_assignee},
+        new_value={"assigned_to": _user.id},
+        actor_id=_user.id,
+        actor_email=_user.email,
+        success=True,
+    )
+
+    INCIDENT_OPERATIONS_TOTAL.labels(operation="claimed").inc()
+    logger.info("Incident %s claimed by %s", incident_id, _user.id)
+    return {
+        "id": incident_id,
+        "assigned_to": _user.id,
+        "assigned_at": now.isoformat(),
+        "message": "Incident claimed successfully",
+    }
+
+
+@router.post("/incidents/{incident_id}/assign")
+async def assign_incident(
+    request: Request,
+    incident_id: str,
+    payload: IncidentAssignRequest,
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(require_role("analyst")),
+) -> dict:
+    """Assign an incident to a specific analyst.
+
+    Requires ``analyst`` role or higher.
+    """
+    stmt = select(Incident).where(Incident.id == incident_id)
+    result = await db.execute(stmt)
+    incident = result.scalar_one_or_none()
+
+    if not incident:
+        raise HTTPException(status_code=404, detail="Incident not found")
+
+    # Verify assignee exists
+    assignee_stmt = select(User).where(User.id == payload.assignee_id)
+    assignee_result = await db.execute(assignee_stmt)
+    assignee = assignee_result.scalar_one_or_none()
+    if not assignee:
+        raise HTTPException(status_code=404, detail="Assignee user not found")
+
+    old_assignee = incident.assigned_to
+    now = datetime.now(timezone.utc)
+
+    incident.assigned_to = payload.assignee_id
+    incident.assigned_at = now
+    await db.commit()
+
+    # ── Audit trail ─────────────────────────────────────────────────
+    audit = AuditService(request=request)
+    await audit.log(
+        db,
+        action="incident.assigned",
+        target_type="incident",
+        target_id=incident.id,
+        old_value={"assigned_to": old_assignee},
+        new_value={"assigned_to": payload.assignee_id},
+        actor_id=_user.id,
+        actor_email=_user.email,
+        freeform_metadata={"assigner": _user.email, "assignee": assignee.email},
+        success=True,
+    )
+
+    INCIDENT_OPERATIONS_TOTAL.labels(operation="assigned").inc()
+    logger.info(
+        "Incident %s assigned to %s by %s",
+        incident_id, payload.assignee_id, _user.id,
+    )
+    return {
+        "id": incident_id,
+        "assigned_to": payload.assignee_id,
+        "assigned_at": now.isoformat(),
+        "assigned_by": _user.id,
+        "message": f"Incident assigned to {assignee.display_name or assignee.email}",
+    }

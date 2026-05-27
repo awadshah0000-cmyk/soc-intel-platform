@@ -27,6 +27,21 @@ class Incident(Base):
         Float, nullable=True, default=0.0
     )
     tags: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+    # ── Ownership & SLA ──────────────────────────────────────────────────
+    assigned_to: Mapped[str | None] = mapped_column(
+        String(36), nullable=True, index=True
+    )
+    assigned_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    escalated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    sla_deadline: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), index=True
     )

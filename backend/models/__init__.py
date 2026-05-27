@@ -8,6 +8,8 @@ from models.enrichment import EnrichedAlert
 from models.ioc import IOCResult
 from models.dlq_entry import DLQEntry
 from models.user import User
+from models.audit_log import AuditLog
+from models.notification_log import NotificationLog
 
 __all__ = [
     "Alert",
@@ -20,4 +22,6 @@ __all__ = [
     "IOCResult",
     "DLQEntry",
     "User",
+    "AuditLog",
+    "NotificationLog",
 ]

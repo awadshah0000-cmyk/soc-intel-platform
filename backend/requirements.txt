@@ -12,6 +12,8 @@ python-jose[cryptography]>=3.3.0
 bcrypt>=4.0.0
 python-multipart>=0.0.18
 aiosqlite>=0.20.0
+slowapi>=0.1.9
+prometheus-client>=0.21.0
 
 # Dev
 testcontainers[postgres]>=4.0.0

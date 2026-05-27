@@ -23,6 +23,7 @@ from schemas.incident import (
     IncidentResponse,
     IncidentDetail,
 )
+from schemas.audit_log import AuditLogEntry, AuditLogListResponse, AuditLogFilterParams
 
 __all__ = [
     "AlertCreate",
@@ -47,4 +48,7 @@ __all__ = [
     "IncidentQueueResponse",
     "IncidentResponse",
     "IncidentDetail",
+    "AuditLogEntry",
+    "AuditLogListResponse",
+    "AuditLogFilterParams",
 ]

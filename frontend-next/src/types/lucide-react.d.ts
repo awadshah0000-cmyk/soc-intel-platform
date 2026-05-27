@@ -32,4 +32,16 @@ declare module "lucide-react" {
   export const Info: LucideIcon;
   export const Bot: LucideIcon;
   export const Lightbulb: LucideIcon;
+  export const ArrowLeft: LucideIcon;
+  export const Target: LucideIcon;
+  export const Clock: LucideIcon;
+  export const Hash: LucideIcon;
+  export const Globe: LucideIcon;
+  export const Monitor: LucideIcon;
+  export const User: LucideIcon;
+  export const Server: LucideIcon;
+  export const EyeOff: LucideIcon;
+  export const LogOut: LucideIcon;
+  export const Plus: LucideIcon;
+  export const AlertCircle: LucideIcon;
 }

@@ -4,15 +4,30 @@ Correlates alerts into incidents based on:
 * fingerprint matching
 * entity overlap (shared IPs, usernames, hostnames)
 * configurable time window
+
+Race-condition safety
+---------------------
+Uses two complementary mechanisms to prevent duplicate-incident creation
+under concurrent ingest load:
+
+1. **PostgreSQL advisory locks** (``pg_advisory_xact_lock``) scoped to the
+   fingerprint hash — serializes read-then-create for the same fingerprint.
+   SQLite is a no-op since it serializes writes at the connection level.
+
+2. ``SELECT ... FOR UPDATE`` on the fingerprint-matched alert row — locks the
+   row so entity-overlap correlations block until the first transaction
+   commits, preventing duplicate incident creation via entity matching.
 """
 
 from __future__ import annotations
 
+import hashlib
+import logging
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.alert import Alert
@@ -20,6 +35,9 @@ from models.entity import AlertEntityMap, Entity
 from models.incident import Incident
 
 from services.observability import CORRELATION_DURATION_SECONDS, CORRELATION_RESULTS_TOTAL
+
+
+logger = logging.getLogger(__name__)
 
 
 # Default correlation window — alerts sharing entities within this window
@@ -45,6 +63,48 @@ class CorrelationResult:
         return "new_incident"
 
 
+async def acquire_correlation_lock(db: AsyncSession, fingerprint: str) -> None:
+    """Acquire a database-level advisory lock scoped to the fingerprint.
+
+    Serializes concurrent correlation attempts for the **same fingerprint**
+    to prevent the read-then-create race condition where two simultaneous
+    requests both conclude "new incident" and create duplicate incidents.
+
+    **PostgreSQL**: uses ``pg_advisory_xact_lock()`` — transaction-scoped,
+    auto-releases on commit/rollback.
+
+    **SQLite**: no-op — SQLite serialises all write transactions at the
+    connection level, so the race condition cannot manifest in practice.
+
+    The lock is best-effort: if it fails (e.g. unsupported database) the
+    system degrades gracefully with a warning log rather than hard-failing.
+    """
+    if not fingerprint:
+        return
+
+    try:
+        dialect = db.bind.dialect.name if db.bind else "sqlite"
+        if dialect == "postgresql":
+            # Deterministic hash — Python's built-in hash() is randomized
+            # per interpreter run (PYTHONHASHSEED), which would cause
+            # different workers to use different lock keys for the same
+            # fingerprint, defeating the lock entirely.
+            # pg_locks uses signed bigint, so we stay within 63 bits.
+            lock_bytes = fingerprint.encode("utf-8")
+            lock_key = int(hashlib.sha256(lock_bytes).hexdigest()[:16], 16) % (2**63)
+            await db.execute(
+                text("SELECT pg_advisory_xact_lock(:key)"),
+                {"key": lock_key},
+            )
+            logger.debug("Acquired advisory lock for fingerprint=%s", fingerprint)
+    except Exception:
+        logger.warning(
+            "Failed to acquire correlation advisory lock (non-fatal) "
+            "for fingerprint=%s", fingerprint,
+            exc_info=True,
+        )
+
+
 async def correlate_for_incident(
     db: AsyncSession,
     fingerprint: str,
@@ -64,6 +124,10 @@ async def correlate_for_incident(
 
     Returns a ``CorrelationResult`` with the matched incident (if any).
     """
+    # Acquire advisory lock scoped to the fingerprint to serialise
+    # concurrent correlation attempts (PostgreSQL only; SQLite no-op).
+    await acquire_correlation_lock(db, fingerprint)
+
     _start = time.monotonic()
     now = event_timestamp or datetime.now(timezone.utc)
     window_start = now - timedelta(minutes=window_minutes)
@@ -81,6 +145,11 @@ async def correlate_for_incident(
             .order_by(Alert.created_at.desc())
             .limit(1)
         )
+        # Apply FOR UPDATE only on PostgreSQL (SQLite is single-writer,
+        # and older SQLite versions would error on the syntax).
+        _dialect = db.bind.dialect.name if db.bind else "sqlite"
+        if _dialect == "postgresql":
+            stmt = stmt.with_for_update()
         r = await db.execute(stmt)
         match = r.scalar_one_or_none()
 

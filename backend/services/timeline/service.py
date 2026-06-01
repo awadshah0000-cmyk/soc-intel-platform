@@ -117,6 +117,27 @@ class TimelineService:
         except Exception:
             logger.exception("WebSocket broadcast failed for timeline.event.created")
 
+        # ── Activity feed broadcast ────────────────────────────────────
+        try:
+            from services.activity import ActivityService
+            from schemas.activity import ActivityItem as ActivityItemSchema
+            activity_item = ActivityItemSchema(
+                id=event.id,
+                incident_id=incident_id,
+                source_type="timeline_event",
+                source_id=event.id,
+                event_type=event_type,
+                title=title,
+                description=description,
+                actor_id=actor_id,
+                actor_display_name=actor_display_name,
+                metadata=metadata,
+                created_at=event.created_at,
+            )
+            await ActivityService.broadcast_activity(incident_id, activity_item)
+        except Exception:
+            logger.exception("Failed to broadcast activity.created for timeline event")
+
         return _event_to_response(event, actor_display_name)
 
     # ── List ──────────────────────────────────────────────────────────

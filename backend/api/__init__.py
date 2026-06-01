@@ -11,9 +11,11 @@ from api.routes.search import router as search_router
 from api.routes.attachments import router as attachment_router
 from api.routes.comments import router as comment_router
 from api.routes.timeline import router as timeline_router
+from api.routes.activity import router as activity_router
 from api.routes.notifications import router as notification_router
 
 __all__ = [
+    "activity_router",
     "attachment_router",
     "auth_router",
     "audit_router",

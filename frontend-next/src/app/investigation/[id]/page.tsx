@@ -20,7 +20,7 @@ import {
 } from "lucide-react";
 import type { IncidentDetail, Severity } from "@/types";
 import { getInvestigation } from "@/lib/api";
-import InvestigationTimeline from "@/components/investigation-timeline";
+import ActivityFeed from "@/components/activity-feed";
 
 const SEVERITY_COLORS: Record<string, string> = {
   critical: "bg-severity-critical",
@@ -271,8 +271,8 @@ export default function InvestigationPage() {
 
           {/* Sidebar panel — 1/3 width */}
           <div className="space-y-4">
-            {/* Timeline */}
-            <InvestigationTimeline incidentId={incidentId} />
+            {/* Activity Feed — unified timeline, comments, attachments */}
+            <ActivityFeed incidentId={incidentId} />
 
             {/* Entities */}
             <div className="glass-panel rounded-xl overflow-hidden">

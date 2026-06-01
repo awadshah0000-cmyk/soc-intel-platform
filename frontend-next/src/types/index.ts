@@ -175,6 +175,30 @@ export interface TelemetryMetric {
   severity?: Severity;
 }
 
+// ── Activity Feed types ────────────────────────────────────────────
+
+export interface ActivityItem {
+  id: string;
+  incident_id: string;
+  source_type: "timeline_event" | "comment" | "attachment";
+  source_id: string;
+  event_type: string;
+  title: string;
+  description: string | null;
+  actor_id: string | null;
+  actor_display_name: string | null;
+  metadata: Record<string, unknown> | null;
+  created_at: string;
+}
+
+export interface ActivityCursorResponse {
+  items: ActivityItem[];
+  cursor: string | null;
+  total: number;
+  limit: number;
+  source_types: string[] | null;
+}
+
 // ── Timeline types ──────────────────────────────────────────────────
 
 export interface TimelineEvent {

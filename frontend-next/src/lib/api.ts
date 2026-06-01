@@ -277,6 +277,30 @@ export async function markAllNotificationsRead(): Promise<{ updated: number }> {
   );
 }
 
+// ── Activity Feed ────────────────────────────────────────────────────
+
+export interface ActivityQuery {
+  source_types?: string;
+  cursor?: string;
+  limit?: number;
+}
+
+export async function getActivity(
+  incidentId: string,
+  query: ActivityQuery = {},
+): Promise<ActivityCursorResponse> {
+  const params = new URLSearchParams();
+  Object.entries(query).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && v !== '') {
+      params.set(k, String(v));
+    }
+  });
+  const qs = params.toString();
+  return request<ActivityCursorResponse>(
+    `/api/routes/incidents/${incidentId}/activity${qs ? `?${qs}` : ""}`,
+  );
+}
+
 // ── WebSocket URL builder ────────────────────────────────────────────
 
 export function getWebSocketUrl(): string {

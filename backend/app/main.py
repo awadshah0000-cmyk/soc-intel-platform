@@ -12,6 +12,7 @@ from slowapi.middleware import SlowAPIMiddleware
 from sqlalchemy import text
 
 from api import (
+    activity_router,
     attachment_router,
     auth_router,
     audit_router,
@@ -132,6 +133,7 @@ async def capture_audit_context(request: Request, call_next):
 
 
 # ── Register API routes ───────────────────────────────────────────────
+app.include_router(activity_router)
 app.include_router(attachment_router)
 app.include_router(auth_router)
 app.include_router(audit_router)

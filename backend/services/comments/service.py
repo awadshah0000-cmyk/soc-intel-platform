@@ -141,6 +141,26 @@ class CommentService:
         except Exception:
             logger.exception("WebSocket broadcast failed for comment.created")
 
+        # ── Activity feed broadcast ────────────────────────────────────
+        try:
+            from services.activity import ActivityService
+            from schemas.activity import ActivityItem as ActivityItemSchema
+            activity_item = ActivityItemSchema(
+                id=comment.id,
+                incident_id=incident_id,
+                source_type="comment",
+                source_id=comment.id,
+                event_type="comment.created",
+                title=f"Comment by {author.display_name or author.email}",
+                description=payload.content[:500],
+                actor_id=author.id,
+                actor_display_name=author.display_name,
+                created_at=comment.created_at,
+            )
+            await ActivityService.broadcast_activity(incident_id, activity_item)
+        except Exception:
+            logger.exception("Failed to broadcast activity.created for comment")
+
         return _comment_to_response(comment, author)
 
     # ── Read ───────────────────────────────────────────────────────────

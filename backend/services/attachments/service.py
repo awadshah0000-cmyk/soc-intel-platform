@@ -222,6 +222,26 @@ class AttachmentService:
         except Exception:
             logger.exception("WebSocket broadcast failed for attachment.uploaded")
 
+        # ── Activity feed broadcast ────────────────────────────────────
+        try:
+            from services.activity import ActivityService
+            from schemas.activity import ActivityItem as ActivityItemSchema
+            activity_item = ActivityItemSchema(
+                id=attachment.id,
+                incident_id=incident_id,
+                source_type="attachment",
+                source_id=attachment.id,
+                event_type="attachment.uploaded",
+                title=f"Attachment: {safe_filename}",
+                description=f"{content_type} ({len(file_data)} bytes)",
+                actor_id=uploader.id,
+                actor_display_name=uploader.display_name,
+                created_at=attachment.created_at,
+            )
+            await ActivityService.broadcast_activity(incident_id, activity_item)
+        except Exception:
+            logger.exception("Failed to broadcast activity.created for attachment")
+
         return _attachment_to_response(attachment, uploader)
 
     # ── List ───────────────────────────────────────────────────────────

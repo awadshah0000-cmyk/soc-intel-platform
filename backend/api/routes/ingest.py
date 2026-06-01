@@ -20,7 +20,7 @@ import logging
 import time
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -122,7 +122,7 @@ class IngestResponse(BaseModel):
 @limiter.limit(settings.rate_limit_ingest)
 async def ingest_alert(
     request: Request,
-    payload: IngestPayload,
+    payload: IngestPayload = Body(),
     db: AsyncSession = Depends(get_db),
     _user: User = Depends(require_role("analyst")),
 ) -> IngestResponse:

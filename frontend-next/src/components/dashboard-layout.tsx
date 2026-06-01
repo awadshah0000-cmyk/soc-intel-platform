@@ -11,8 +11,12 @@ import {
   ChevronRight,
   LogOut,
   Target,
+  Sun,
+  Moon,
+  Settings,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
+import { useTheme } from "@/lib/theme-context";
 
 interface DashboardLayoutProps {
   children: ReactNode;
@@ -29,6 +33,7 @@ export default function DashboardLayout({
 }: DashboardLayoutProps) {
   const router = useRouter();
   const { user, logout } = useAuth();
+  const { theme, toggleTheme } = useTheme();
   const [sidebarOpen, setSidebarOpen] = useState(true);
 
   const initials = user?.display_name
@@ -117,6 +122,28 @@ export default function DashboardLayout({
                 title="Entity Registry"
               >
                 <Target className="h-4 w-4" />
+              </button>
+
+              {/* Theme toggle */}
+              <button
+                onClick={toggleTheme}
+                className="rounded-lg border border-soc-700/50 bg-soc-800 p-2 text-soc-400 transition-colors hover:bg-soc-700 hover:text-soc-200"
+                title={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+              >
+                {theme === "dark" ? (
+                  <Sun className="h-4 w-4" />
+                ) : (
+                  <Moon className="h-4 w-4" />
+                )}
+              </button>
+
+              {/* Settings link */}
+              <button
+                onClick={() => router.push("/settings")}
+                className="rounded-lg border border-soc-700/50 bg-soc-800 p-2 text-soc-400 transition-colors hover:bg-soc-700 hover:text-soc-200"
+                title="User Settings"
+              >
+                <Settings className="h-4 w-4" />
               </button>
 
               {/* User avatar + role */}

@@ -59,6 +59,9 @@ class Incident(Base):
     decisions: Mapped[list["Decision"]] = relationship(  # noqa: F821
         "Decision", back_populates="incident", cascade="all, delete-orphan"
     )
+    comments: Mapped[list["Comment"]] = relationship(  # noqa: F821
+        "Comment", back_populates="incident", cascade="all, delete-orphan"
+    )
 
 
 class IncidentSummary(Base):

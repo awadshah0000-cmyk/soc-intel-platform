@@ -22,6 +22,7 @@ from schemas.auth import (
     LoginRequest,
     RegisterRequest,
     TokenResponse,
+    UpdateUserRequest,
     UserResponse,
 )
 from services.auth import (
@@ -185,6 +186,41 @@ async def get_me(
     user: User = Depends(get_current_user),
 ) -> CurrentUserResponse:
     """Return the currently authenticated user's profile and permissions."""
+    return CurrentUserResponse(
+        id=user.id,
+        email=user.email,
+        display_name=user.display_name,
+        role=user.role,
+        permissions=get_permissions_for_role(user.role),
+    )
+
+
+@router.patch("/me", response_model=CurrentUserResponse)
+async def update_me(
+    payload: UpdateUserRequest,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> CurrentUserResponse:
+    """Update the current user's profile (display_name)."""
+    if payload.display_name is not None:
+        old_name = user.display_name
+        user.display_name = payload.display_name
+        await db.commit()
+        await db.refresh(user)
+
+        audit = AuditService()
+        await audit.log(
+            db,
+            action="auth.profile_update",
+            target_type="user",
+            target_id=user.id,
+            old_value={"display_name": old_name},
+            new_value={"display_name": user.display_name},
+            actor_id=user.id,
+            actor_email=user.email,
+            success=True,
+        )
+
     return CurrentUserResponse(
         id=user.id,
         email=user.email,

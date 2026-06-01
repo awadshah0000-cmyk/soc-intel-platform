@@ -8,10 +8,12 @@ from api.routes.ingest import router as ingest_router
 from api.routes.investigation import router as investigation_router
 from api.routes.realtime import router as realtime_router
 from api.routes.search import router as search_router
+from api.routes.comments import router as comment_router
 
 __all__ = [
     "auth_router",
     "audit_router",
+    "comment_router",
     "decision_router",
     "dlq_router",
     "entity_router",

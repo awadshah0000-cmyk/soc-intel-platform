@@ -70,6 +70,13 @@ export async function getCurrentUser(): Promise<CurrentUser> {
   return request<CurrentUser>("/api/routes/auth/me");
 }
 
+export async function updateProfile(data: { display_name?: string }): Promise<CurrentUser> {
+  return request<CurrentUser>("/api/routes/auth/me", {
+    method: "PATCH",
+    body: JSON.stringify(data),
+  });
+}
+
 export async function register(email: string, password: string, displayName?: string) {
   return request("/api/routes/auth/register", {
     method: "POST",

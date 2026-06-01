@@ -10,6 +10,7 @@ from models.dlq_entry import DLQEntry
 from models.user import User
 from models.audit_log import AuditLog
 from models.notification_log import NotificationLog
+from models.comment import Comment
 
 __all__ = [
     "Alert",
@@ -24,4 +25,6 @@ __all__ = [
     "User",
     "AuditLog",
     "NotificationLog",
+    "Comment",
 ]
+

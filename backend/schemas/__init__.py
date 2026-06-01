@@ -24,6 +24,7 @@ from schemas.incident import (
     IncidentDetail,
 )
 from schemas.audit_log import AuditLogEntry, AuditLogListResponse, AuditLogFilterParams
+from schemas.comment import CommentCreate, CommentUpdate, CommentResponse, CommentListResponse
 
 __all__ = [
     "AlertCreate",
@@ -51,4 +52,8 @@ __all__ = [
     "AuditLogEntry",
     "AuditLogListResponse",
     "AuditLogFilterParams",
+    "CommentCreate",
+    "CommentUpdate",
+    "CommentResponse",
+    "CommentListResponse",
 ]

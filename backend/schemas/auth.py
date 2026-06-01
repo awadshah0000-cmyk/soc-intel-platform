@@ -41,6 +41,12 @@ class UserResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class UpdateUserRequest(BaseModel):
+    """Payload for updating the current user's profile."""
+
+    display_name: str | None = Field(None, max_length=100, description="New display name")
+
+
 class CurrentUserResponse(BaseModel):
     """Current user details returned from /auth/me."""
 

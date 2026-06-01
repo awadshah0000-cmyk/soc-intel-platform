@@ -14,6 +14,7 @@ from sqlalchemy import text
 from api import (
     auth_router,
     audit_router,
+    comment_router,
     decision_router,
     dlq_router,
     entity_router,
@@ -130,6 +131,7 @@ async def capture_audit_context(request: Request, call_next):
 # ── Register API routes ───────────────────────────────────────────────
 app.include_router(auth_router)
 app.include_router(audit_router)
+app.include_router(comment_router)
 app.include_router(dlq_router)
 app.include_router(ingest_router)
 app.include_router(investigation_router)

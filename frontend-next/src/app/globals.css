@@ -5,7 +5,7 @@
   --font-sans: var(--font-inter), "SF Pro Display", "Segoe UI", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", "Fira Code", "Consolas", monospace;
 
-  /* SOC brand palette */
+  /* SOC brand palette — dark theme defaults */
   --color-soc-900: #0a0e1a;
   --color-soc-800: #111827;
   --color-soc-700: #1e293b;
@@ -16,6 +16,18 @@
   --color-soc-200: #cbd5e1;
   --color-soc-100: #e2e8f0;
   --color-soc-50: #f1f5f9;
+
+  /* Light theme palette */
+  --color-lt-50: #f8fafc;
+  --color-lt-100: #f1f5f9;
+  --color-lt-200: #e2e8f0;
+  --color-lt-300: #cbd5e1;
+  --color-lt-400: #94a3b8;
+  --color-lt-500: #64748b;
+  --color-lt-600: #475569;
+  --color-lt-700: #334155;
+  --color-lt-800: #1e293b;
+  --color-lt-900: #0f172a;
 
   /* Severity accent colors */
   --color-severity-critical: #ef4444;
@@ -39,6 +51,49 @@
   body {
     @apply bg-soc-900 text-soc-100 antialiased;
     font-family: var(--font-sans);
+  }
+
+  /* ═══════════════════════════════════════════════════════════════
+     Light theme — toggled via data-theme="light" on <html>
+     ═══════════════════════════════════════════════════════════════ */
+  html[data-theme="light"] body {
+    --color-soc-900: var(--color-lt-50);
+    --color-soc-800: var(--color-lt-100);
+    --color-soc-700: var(--color-lt-200);
+    --color-soc-600: var(--color-lt-300);
+    --color-soc-500: var(--color-lt-400);
+    --color-soc-400: var(--color-lt-500);
+    --color-soc-300: var(--color-lt-600);
+    --color-soc-200: var(--color-lt-700);
+    --color-soc-100: var(--color-lt-800);
+    --color-soc-50: var(--color-lt-900);
+
+    background-color: var(--color-lt-50);
+    color: var(--color-lt-800);
+  }
+
+  /* Glass panel light theme overrides */
+  html[data-theme="light"] .glass-panel {
+    background: rgb(255 255 255 / 0.7);
+    border-color: rgb(203 213 225 / 0.6);
+  }
+
+  html[data-theme="light"] button.glass-panel-hover:hover {
+    background: rgb(248 250 252 / 0.9);
+    border-color: rgb(148 163 184 / 0.5);
+  }
+
+  /* Light theme scrollbar */
+  html[data-theme="light"] ::-webkit-scrollbar-track {
+    background: rgb(226 232 240 / 0.5);
+  }
+
+  html[data-theme="light"] ::-webkit-scrollbar-thumb {
+    background: rgb(148 163 184 / 0.5);
+  }
+
+  html[data-theme="light"] ::-webkit-scrollbar-thumb:hover {
+    background: rgb(100 116 139 / 0.7);
   }
 
   ::selection {

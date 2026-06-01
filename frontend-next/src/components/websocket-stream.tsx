@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
-import { Radio, CircleOff, Bell, Zap } from "lucide-react";
+import { Radio, CircleOff, Bell, Zap, PinOff, Pin } from "lucide-react";
 import type { WsAlertEvent, Severity } from "@/types";
 import { alertWs } from "@/lib/websocket";
 
@@ -29,6 +29,7 @@ interface WebSocketStreamProps {
 export default function WebSocketStream({ onConnectedChange, onEventCount }: WebSocketStreamProps = {}) {
   const [events, setEvents] = useState<WsAlertEvent[]>([]);
   const [connected, setConnected] = useState(false);
+  const [autoScroll, setAutoScroll] = useState(true);
   const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -60,12 +61,12 @@ export default function WebSocketStream({ onConnectedChange, onEventCount }: Web
     onEventCount?.(events.length);
   }, [events.length, onEventCount]);
 
-  // Auto-scroll to top when new events arrive
+  // Auto-scroll to top when new events arrive (if enabled)
   useEffect(() => {
-    if (listRef.current && events.length > 0) {
+    if (autoScroll && listRef.current && events.length > 0) {
       listRef.current.scrollTop = 0;
     }
-  }, [events.length]);
+  }, [events.length, autoScroll]);
 
   const handleReconnect = () => {
     alertWs.disconnect();
@@ -92,7 +93,20 @@ export default function WebSocketStream({ onConnectedChange, onEventCount }: Web
             </span>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
+          {/* Auto-scroll toggle */}
+          <button
+            onClick={() => setAutoScroll((prev) => !prev)}
+            className={`rounded-lg border p-1.5 transition-colors ${
+              autoScroll
+                ? "border-blue-500/40 bg-blue-500/10 text-blue-400"
+                : "border-soc-700/50 text-soc-500 hover:border-soc-600 hover:text-soc-300"
+            }`}
+            title={autoScroll ? "Auto-scroll enabled — click to disable" : "Auto-scroll disabled — click to enable"}
+          >
+            {autoScroll ? <Pin className="h-3.5 w-3.5" /> : <PinOff className="h-3.5 w-3.5" />}
+          </button>
+
           <span className="text-xs text-soc-500">
             {events.length} events
           </span>

@@ -10,6 +10,7 @@ from models.dlq_entry import DLQEntry
 from models.user import User
 from models.audit_log import AuditLog
 from models.notification_log import NotificationLog
+from models.notification import Notification
 from models.attachment import Attachment
 from models.comment import Comment
 from models.timeline_event import TimelineEvent
@@ -28,6 +29,7 @@ __all__ = [
     "User",
     "AuditLog",
     "NotificationLog",
+    "Notification",
     "Comment",
     "TimelineEvent",
 ]

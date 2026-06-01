@@ -93,6 +93,20 @@ class CommentService:
                 success=True,
             )
 
+        # ── Mention notifications ───────────────────────────────────
+        try:
+            from services.notifications import NotificationService
+            notif_service = NotificationService(audit_service=self._audit)
+            await notif_service.notify_mentions(
+                db,
+                content=payload.content,
+                actor=author,
+                incident_id=incident_id,
+                comment_id=comment.id,
+            )
+        except Exception:
+            logger.exception("Failed to process @mentions for comment")
+
         # ── Timeline: record comment.created ─────────────────────────
         timeline = TimelineService()
         try:

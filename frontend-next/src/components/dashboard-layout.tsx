@@ -5,7 +5,6 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   Shield,
-  Bell,
   Activity,
   ChevronLeft,
   ChevronRight,
@@ -15,6 +14,7 @@ import {
   Moon,
   Settings,
 } from "lucide-react";
+import NotificationBell from "./notification-bell";
 import { useAuth } from "@/lib/auth-context";
 import { useTheme } from "@/lib/theme-context";
 
@@ -123,6 +123,9 @@ export default function DashboardLayout({
               >
                 <Target className="h-4 w-4" />
               </button>
+
+              {/* Notification Bell */}
+              <NotificationBell />
 
               {/* Theme toggle */}
               <button

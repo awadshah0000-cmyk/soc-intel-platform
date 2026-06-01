@@ -11,6 +11,7 @@ from api.routes.search import router as search_router
 from api.routes.attachments import router as attachment_router
 from api.routes.comments import router as comment_router
 from api.routes.timeline import router as timeline_router
+from api.routes.notifications import router as notification_router
 
 __all__ = [
     "attachment_router",
@@ -26,4 +27,5 @@ __all__ = [
     "realtime_router",
     "search_router",
     "timeline_router",
+    "notification_router",
 ]

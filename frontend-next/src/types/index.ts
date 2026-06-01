@@ -136,6 +136,34 @@ export interface WsAlertEvent {
   timestamp: string;
 }
 
+// ── Notification types ──────────────────────────────────────────────
+
+export interface NotificationItem {
+  id: string;
+  user_id: string;
+  type: string;
+  title: string;
+  message: string;
+  related_incident_id: string | null;
+  related_comment_id: string | null;
+  is_read: boolean;
+  created_at: string | null;
+  read_at: string | null;
+}
+
+export interface NotificationListResponse {
+  items: NotificationItem[];
+  total: number;
+  unread_count: number;
+  limit: number;
+  offset: number;
+}
+
+export type WsNotificationEvent =
+  | { event: "notification.created"; notification: NotificationItem; user_id: string }
+  | { event: "notification.read"; notification_id: string; user_id: string }
+  | { event: "notification.read-all"; user_id: string };
+
 // ── Dashboard UI types ───────────────────────────────────────────────
 
 export interface TelemetryMetric {

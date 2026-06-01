@@ -45,3 +45,6 @@ class User(Base):
     timeline_events: Mapped[list["TimelineEvent"]] = relationship(  # noqa: F821
         "TimelineEvent", back_populates="actor", cascade="all, delete-orphan"
     )
+    notifications: Mapped[list["Notification"]] = relationship(  # noqa: F821
+        "Notification", back_populates="user", cascade="all, delete-orphan"
+    )

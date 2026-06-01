@@ -234,6 +234,49 @@ export async function recordAction(
   );
 }
 
+// ── Notifications ────────────────────────────────────────────────────
+
+export interface NotificationsQuery {
+  limit?: number;
+  offset?: number;
+  unread_only?: boolean;
+}
+
+export async function getNotifications(
+  query: NotificationsQuery = {},
+): Promise<NotificationListResponse> {
+  const params = new URLSearchParams();
+  Object.entries(query).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && v !== '') {
+      params.set(k, String(v));
+    }
+  });
+  const qs = params.toString();
+  return request<NotificationListResponse>(
+    `/api/routes/notifications${qs ? `?${qs}` : ""}`,
+  );
+}
+
+export async function getUnreadCount(): Promise<{ count: number }> {
+  return request<{ count: number }>("/api/routes/notifications/unread-count");
+}
+
+export async function markNotificationRead(
+  notificationId: string,
+): Promise<NotificationItem> {
+  return request<NotificationItem>(
+    `/api/routes/notifications/${notificationId}/read`,
+    { method: "PATCH" },
+  );
+}
+
+export async function markAllNotificationsRead(): Promise<{ updated: number }> {
+  return request<{ updated: number }>(
+    "/api/routes/notifications/read-all",
+    { method: "PATCH" },
+  );
+}
+
 // ── WebSocket URL builder ────────────────────────────────────────────
 
 export function getWebSocketUrl(): string {

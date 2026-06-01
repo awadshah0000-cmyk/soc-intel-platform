@@ -72,6 +72,13 @@ export interface AlertSummary {
   created_at: string | null;
 }
 
+export interface AssigneeInfo {
+  id: string;
+  email: string;
+  display_name: string | null;
+  role: string;
+}
+
 export interface IncidentDetail {
   id: string;
   title: string;
@@ -85,6 +92,8 @@ export interface IncidentDetail {
   entities: IncidentEntity[];
   summaries: IncidentSummary[];
   decisions: IncidentDecision[];
+  assigned_to: AssigneeInfo | null;
+  assigned_at: string | null;
   triage_score: number | null;
   triage_level: TriageLevel | null;
   created_at: string;
@@ -120,19 +129,25 @@ export type WsEventType =
   | "incident.updated"
   | "decision.recorded";
 
+export type WsEventTypeExtended =
+  | WsEventType
+  | "comment.created"
+  | "comment.updated"
+  | "comment.deleted"
+  | "attachment.uploaded"
+  | "attachment.deleted"
+  | "incident.status_changed"
+  | "incident.assigned"
+  | "incident.reassigned"
+  | "incident.claimed"
+  | "activity.created"
+  | "notification.created"
+  | "notification.read"
+  | "notification.read-all";
+
 export interface WsAlertEvent {
-  event: WsEventType;
-  payload: {
-    alert_id: string;
-    incident_id: string;
-    source: string;
-    severity: Severity;
-    fingerprint: string;
-    priority_score: number | null;
-    triage_level: TriageLevel;
-    entity_count: number;
-    is_new_incident: boolean;
-  };
+  event: WsEventTypeExtended;
+  payload: Record<string, unknown>;
   timestamp: string;
 }
 
@@ -219,6 +234,15 @@ export interface TimelineListResponse {
   limit: number;
   offset: number;
   event_types: string[] | null;
+}
+
+// ── User list types ────────────────────────────────────────────────
+
+export interface UserListItem {
+  id: string;
+  email: string;
+  display_name: string | null;
+  role: string;
 }
 
 // ── Entity types ────────────────────────────────────────────────────

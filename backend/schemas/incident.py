@@ -64,5 +64,7 @@ class IncidentDetail(IncidentResponse):
     entities: list[dict] = []
     summaries: list[dict] = []
     decisions: list[dict] = []
+    assigned_to: dict | None = None
+    assigned_at: datetime | None = None
     triage_score: float | None = None
     triage_level: str | None = None

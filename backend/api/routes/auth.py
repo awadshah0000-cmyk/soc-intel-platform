@@ -23,6 +23,7 @@ from schemas.auth import (
     RegisterRequest,
     TokenResponse,
     UpdateUserRequest,
+    UserListItem,
     UserResponse,
 )
 from services.auth import (
@@ -228,3 +229,23 @@ async def update_me(
         role=user.role,
         permissions=get_permissions_for_role(user.role),
     )
+
+
+@router.get("/users", response_model=list[UserListItem])
+async def list_users(
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(get_current_user),
+) -> list[UserListItem]:
+    """Return all active users for assignment dropdowns."""
+    stmt = select(User).where(User.is_active == True).order_by(User.display_name, User.email)
+    result = await db.execute(stmt)
+    users = result.scalars().all()
+    return [
+        UserListItem(
+            id=u.id,
+            email=u.email,
+            display_name=u.display_name,
+            role=u.role,
+        )
+        for u in users
+    ]

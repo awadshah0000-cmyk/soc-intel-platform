@@ -1,12 +1,20 @@
 "use client";
 
 import type {
+  ActivityCursorResponse,
+  AttachmentListResponse,
+  AttachmentResponse,
+  CommentListResponse,
+  CommentResponse,
   CurrentUser,
   DecisionResponse,
   IncidentDetail,
   IncidentQueueResponse,
+  NotificationListResponse,
+  NotificationItem,
   TimelineListResponse,
   TokenResponse,
+  UserListItem,
 } from "@/types";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
@@ -299,6 +307,83 @@ export async function getActivity(
   return request<ActivityCursorResponse>(
     `/api/routes/incidents/${incidentId}/activity${qs ? `?${qs}` : ""}`,
   );
+}
+
+// ── Users / Analysts ──────────────────────────────────────────────────
+
+export async function listUsers(): Promise<UserListItem[]> {
+  return request<UserListItem[]>("/api/routes/auth/users");
+}
+
+export async function claimIncident(incidentId: string): Promise<{ id: string; assigned_to: string; assigned_at: string; message: string }> {
+  return request(`/api/routes/incidents/${incidentId}/claim`, { method: "POST" });
+}
+
+export async function assignIncident(incidentId: string, assigneeId: string): Promise<{ id: string; assigned_to: string; message: string }> {
+  return request(`/api/routes/incidents/${incidentId}/assign`, {
+    method: "POST",
+    body: JSON.stringify({ assignee_id: assigneeId }),
+  });
+}
+
+export async function updateIncidentStatus(incidentId: string, status: string): Promise<{ id: string; old_status: string; new_status: string; message: string }> {
+  return request(`/api/routes/incidents/${incidentId}/status`, {
+    method: "PATCH",
+    body: JSON.stringify({ status }),
+  });
+}
+
+// ── Comments ───────────────────────────────────────────────────────────
+
+export async function createComment(incidentId: string, content: string, parentCommentId?: string): Promise<CommentResponse> {
+  return request(`/api/routes/incidents/${incidentId}/comments`, {
+    method: "POST",
+    body: JSON.stringify({ content, parent_comment_id: parentCommentId || null }),
+  });
+}
+
+export async function getComments(incidentId: string, limit = 50, offset = 0): Promise<CommentListResponse> {
+  const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  return request(`/api/routes/incidents/${incidentId}/comments?${params}`);
+}
+
+export async function deleteComment(commentId: string): Promise<void> {
+  await request(`/api/routes/comments/${commentId}`, { method: "DELETE" });
+}
+
+// ── Attachments ────────────────────────────────────────────────────────
+
+export async function uploadAttachment(incidentId: string, file: File): Promise<AttachmentResponse> {
+  const token = getAuthToken();
+  const formData = new FormData();
+  formData.append("file", file);
+
+  const res = await fetch(`${API_BASE}/api/routes/incidents/${incidentId}/attachments`, {
+    method: "POST",
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    body: formData,
+  });
+
+  if (!res.ok) {
+    const body = await res.text();
+    throw new Error(`API ${res.status}: ${body}`);
+  }
+
+  return res.json() as Promise<AttachmentResponse>;
+}
+
+export async function getAttachments(incidentId: string, limit = 50, offset = 0): Promise<AttachmentListResponse> {
+  const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  return request(`/api/routes/incidents/${incidentId}/attachments?${params}`);
+}
+
+export async function deleteAttachment(attachmentId: string): Promise<void> {
+  await request(`/api/routes/attachments/${attachmentId}`, { method: "DELETE" });
+}
+
+export function getAttachmentDownloadUrl(attachmentId: string): string {
+  const token = getAuthToken();
+  return `${API_BASE}/api/routes/attachments/${attachmentId}/download?token=${token}`;
 }
 
 // ── WebSocket URL builder ────────────────────────────────────────────

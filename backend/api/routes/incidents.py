@@ -4,6 +4,9 @@ Provides a paginated, filterable, sortable list of incidents for
 analyst triage. This is the primary entry point for the SOC workflow:
 
     queue → inspect → decide
+
+Also includes:
+* ``PATCH /incidents/{incident_id}/status`` — direct status update
 """
 
 from __future__ import annotations
@@ -263,4 +266,99 @@ async def assign_incident(
         "assigned_at": now.isoformat(),
         "assigned_by": _user.id,
         "message": f"Incident assigned to {assignee.display_name or assignee.email}",
+    }
+
+
+# ── Status update ─────────────────────────────────────────────────────
+
+
+class StatusUpdateRequest(BaseModel):
+    """Payload for directly updating an incident's status."""
+    status: str = Field(..., description="New status: open, under_investigation, escalated, closed")
+
+
+@router.patch("/incidents/{incident_id}/status")
+async def update_incident_status(
+    request: Request,
+    incident_id: str,
+    payload: StatusUpdateRequest,
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(require_role("analyst")),
+) -> dict:
+    """Update the status of an incident directly.
+
+    Unlike the decision endpoints, this is a direct status change
+    without recording an immutable decision. A timeline event is still
+    recorded for audit trail continuity.
+    """
+    valid_statuses = {"open", "under_investigation", "escalated", "closed"}
+    if payload.status not in valid_statuses:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Invalid status '{payload.status}'. Must be one of: {', '.join(sorted(valid_statuses))}",
+        )
+
+    stmt = select(Incident).where(Incident.id == incident_id)
+    result = await db.execute(stmt)
+    incident = result.scalar_one_or_none()
+
+    if not incident:
+        raise HTTPException(status_code=404, detail="Incident not found")
+
+    old_status = incident.status
+    incident.status = payload.status
+
+    # ── Timeline event ──────────────────────────────────────────────
+    event_type = "incident.status_changed"
+    if payload.status == "escalated":
+        event_type = "incident.escalated"
+        incident.escalated_at = datetime.now(timezone.utc)
+    elif payload.status == "closed":
+        event_type = "incident.closed"
+
+    timeline = TimelineService()
+    try:
+        await timeline.record_event(
+            db,
+            incident_id=incident.id,
+            actor_id=_user.id,
+            event_type=event_type,
+            title=f"Status changed to {payload.status}",
+            description=f"Updated by {_user.display_name or _user.email}",
+            metadata={
+                "old_status": old_status,
+                "new_status": payload.status,
+                "actor_id": _user.id,
+            },
+        )
+    except Exception:
+        logger.exception("Failed to record timeline event for status change")
+
+    await db.commit()
+
+    # ── Audit trail ─────────────────────────────────────────────────
+    audit = AuditService(request=request)
+    await audit.log(
+        db,
+        action="incident.status_updated",
+        target_type="incident",
+        target_id=incident.id,
+        old_value={"status": old_status},
+        new_value={"status": payload.status},
+        actor_id=_user.id,
+        actor_email=_user.email,
+        success=True,
+    )
+
+    INCIDENT_OPERATIONS_TOTAL.labels(operation="status_updated").inc()
+    logger.info(
+        "Incident %s status changed from %s to %s by %s",
+        incident_id, old_status, payload.status, _user.id,
+    )
+    return {
+        "id": incident_id,
+        "old_status": old_status,
+        "new_status": payload.status,
+        "updated_by": _user.id,
+        "message": f"Incident status updated to {payload.status}",
     }

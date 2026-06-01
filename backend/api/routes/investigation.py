@@ -26,6 +26,7 @@ from models.entity import AlertEntityMap, Entity
 from models.incident import Incident, IncidentSummary
 
 from schemas.incident import IncidentDetail
+from schemas.auth import UserListItem
 from services.auth import get_current_user
 
 logger = logging.getLogger(__name__)
@@ -114,6 +115,20 @@ async def get_investigation(
     elif max_score >= 25:
         triage_level = "medium"
 
+    # Resolve assignee details
+    assigned_to_user: UserListItem | None = None
+    if incident.assigned_to:
+        assignee_stmt = select(User).where(User.id == incident.assigned_to)
+        assignee_result = await db.execute(assignee_stmt)
+        assignee = assignee_result.scalar_one_or_none()
+        if assignee:
+            assigned_to_user = UserListItem(
+                id=assignee.id,
+                email=assignee.email,
+                display_name=assignee.display_name,
+                role=assignee.role,
+            )
+
     return IncidentDetail(
         id=incident.id,
         title=incident.title,
@@ -144,6 +159,8 @@ async def get_investigation(
             }
             for d in incident.decisions
         ],
+        assigned_to=assigned_to_user.model_dump() if assigned_to_user else None,
+        assigned_at=incident.assigned_at,
         triage_score=max_score,
         triage_level=triage_level,
         created_at=incident.created_at,

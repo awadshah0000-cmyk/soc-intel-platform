@@ -55,3 +55,12 @@ class CurrentUserResponse(BaseModel):
     display_name: str | None = None
     role: str
     permissions: list[str] = []
+
+
+class UserListItem(BaseModel):
+    """Lightweight user representation for dropdowns and assignment."""
+
+    id: str
+    email: str
+    display_name: str | None = None
+    role: str

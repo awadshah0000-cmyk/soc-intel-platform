@@ -13,9 +13,14 @@ from api.routes.comments import router as comment_router
 from api.routes.timeline import router as timeline_router
 from api.routes.activity import router as activity_router
 from api.routes.notifications import router as notification_router
+from api.routes.sla import router as sla_router
+from api.routes.escalation import router as escalation_router
+from api.routes.analytics import router as analytics_router
+from api.routes.assignment import router as assignment_router
 
 __all__ = [
     "activity_router",
+    "analytics_router",
     "attachment_router",
     "auth_router",
     "audit_router",
@@ -30,4 +35,8 @@ __all__ = [
     "search_router",
     "timeline_router",
     "notification_router",
+    "sla_router",
+    "escalation_router",
+    "assignment_router",
 ]
+

@@ -10,11 +10,18 @@ import type {
   DecisionResponse,
   IncidentDetail,
   IncidentQueueResponse,
+  IncidentSLAStatus,
   NotificationListResponse,
   NotificationItem,
+  SLAPolicy,
+  SLAPolicyListResponse,
   TimelineListResponse,
   TokenResponse,
   UserListItem,
+  EscalationRule,
+  EscalationRuleListResponse,
+  EscalationEventListResponse,
+  IncidentEscalationStatus,
 } from "@/types";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
@@ -384,6 +391,163 @@ export async function deleteAttachment(attachmentId: string): Promise<void> {
 export function getAttachmentDownloadUrl(attachmentId: string): string {
   const token = getAuthToken();
   return `${API_BASE}/api/routes/attachments/${attachmentId}/download?token=${token}`;
+}
+
+// ── SLA ───────────────────────────────────────────────────────────────
+
+export async function getSLAPolicies(activeOnly = false): Promise<SLAPolicyListResponse> {
+  const params = activeOnly ? "?active_only=true" : "";
+  return request<SLAPolicyListResponse>(`/api/routes/sla/policies${params}`);
+}
+
+export async function createSLAPolicy(policy: {
+  name: string;
+  severity_level: string;
+  response_time_minutes: number;
+  resolution_time_minutes: number;
+  is_active?: boolean;
+}): Promise<SLAPolicy> {
+  return request<SLAPolicy>("/api/routes/sla/policies", {
+    method: "POST",
+    body: JSON.stringify(policy),
+  });
+}
+
+export async function updateSLAPolicy(
+  policyId: string,
+  updates: {
+    name?: string;
+    response_time_minutes?: number;
+    resolution_time_minutes?: number;
+    is_active?: boolean;
+  },
+): Promise<SLAPolicy> {
+  return request<SLAPolicy>(`/api/routes/sla/policies/${policyId}`, {
+    method: "PATCH",
+    body: JSON.stringify(updates),
+  });
+}
+
+export async function getIncidentSLAStatus(
+  incidentId: string,
+): Promise<IncidentSLAStatus> {
+  return request<IncidentSLAStatus>(`/api/routes/sla/incidents/${incidentId}`);
+}
+
+// ── Escalation ─────────────────────────────────────────────────────────────────
+
+export async function getEscalationRules(activeOnly = false, triggerType?: string): Promise<EscalationRuleListResponse> {
+  const params = new URLSearchParams();
+  if (activeOnly) params.set("active_only", "true");
+  if (triggerType) params.set("trigger_type", triggerType);
+  const qs = params.toString();
+  return request<EscalationRuleListResponse>(`/api/routes/escalation/rules${qs ? `?${qs}` : ""}`);
+}
+
+export async function createEscalationRule(rule: {
+  name: string;
+  severity_level: string;
+  trigger_type: string;
+  trigger_threshold_minutes?: number | null;
+  escalation_level: number;
+  target_role: string;
+  is_active?: boolean;
+}): Promise<EscalationRule> {
+  return request<EscalationRule>("/api/routes/escalation/rules", {
+    method: "POST",
+    body: JSON.stringify(rule),
+  });
+}
+
+export async function updateEscalationRule(
+  ruleId: string,
+  updates: Partial<{
+    name: string;
+    severity_level: string;
+    trigger_type: string;
+    trigger_threshold_minutes: number | null;
+    escalation_level: number;
+    target_role: string;
+    is_active: boolean;
+  }>,
+): Promise<EscalationRule> {
+  return request<EscalationRule>(`/api/routes/escalation/rules/${ruleId}`, {
+    method: "PATCH",
+    body: JSON.stringify(updates),
+  });
+}
+
+export async function getIncidentEscalationStatus(
+  incidentId: string,
+): Promise<IncidentEscalationStatus> {
+  return request<IncidentEscalationStatus>(`/api/routes/escalation/incidents/${incidentId}`);
+}
+
+export async function getEscalationEvents(
+  incidentId?: string,
+  limit = 50,
+  offset = 0,
+): Promise<EscalationEventListResponse> {
+  const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  if (incidentId) params.set("incident_id", incidentId);
+  return request<EscalationEventListResponse>(`/api/routes/escalation/events?${params}`);
+}
+
+// ── Assignment ────────────────────────────────────────────────────────
+
+export interface WorkloadQuery {
+  limit?: number;
+  offset?: number;
+}
+
+export async function getWorkload(
+  query: WorkloadQuery = {},
+): Promise<import("@/types").WorkloadResponse> {
+  const params = new URLSearchParams();
+  Object.entries(query).forEach(([k, v]) => {
+    if (v !== undefined && v !== null) {
+      params.set(k, String(v));
+    }
+  });
+  const qs = params.toString();
+  return request<import("@/types").WorkloadResponse>(
+    `/api/routes/assignment/workload${qs ? `?${qs}` : ""}`,
+  );
+}
+
+export async function reassignIncident(
+  incidentId: string,
+  reason: string = "manual",
+): Promise<import("@/types").ReassignResponse> {
+  return request<import("@/types").ReassignResponse>(
+    `/api/routes/assignment/reassign?incident_id=${incidentId}`,
+    {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    },
+  );
+}
+
+// ── Analytics / Workload ──────────────────────────────────────────────
+
+export interface WorkloadAnalyticsQuery {
+  severity?: string;
+  team?: string;
+}
+
+export async function getWorkloadAnalytics(
+  query: WorkloadAnalyticsQuery = {},
+): Promise<import("@/types").WorkloadAnalyticsResponse> {
+  const params = new URLSearchParams();
+  Object.entries(query).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && v !== '') {
+      params.set(k, String(v));
+    }
+  });
+  const qs = params.toString();
+  return request<import("@/types").WorkloadAnalyticsResponse>(
+    `/api/routes/analytics/workload${qs ? `?${qs}` : ""}`,
+  );
 }
 
 // ── WebSocket URL builder ────────────────────────────────────────────

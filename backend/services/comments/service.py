@@ -21,6 +21,7 @@ from models.incident import Incident
 from models.user import User
 from schemas.comment import CommentCreate, CommentResponse, CommentUpdate
 from services.audit.service import AuditService
+from services.sla.service import SLAService
 from services.timeline import TimelineService
 from services.websocket.manager import manager
 
@@ -106,6 +107,14 @@ class CommentService:
             )
         except Exception:
             logger.exception("Failed to process @mentions for comment")
+
+        # ── Record first response (SLA tracking) ────────────────────
+        try:
+            sla_service = SLAService()
+            await sla_service.record_first_response(db, incident_id=incident_id)
+            await db.flush()
+        except Exception:
+            logger.exception("Failed to record first response for SLA")
 
         # ── Timeline: record comment.created ─────────────────────────
         timeline = TimelineService()

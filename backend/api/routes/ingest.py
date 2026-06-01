@@ -51,6 +51,8 @@ from core.config import settings
 from services.ratelimit import limiter
 from services.notification import get_notification_service
 from services.timeline import TimelineService
+from services.sla.service import SLAService
+from services.assignment import AutoAssigner
 from services.observability import (
     INGEST_ALERTS_TOTAL,
     INGEST_DURATION_SECONDS,
@@ -267,6 +269,27 @@ async def _ingest_pipeline(payload: IngestPayload, db: AsyncSession) -> IngestRe
             await db.flush()
             INGEST_NEW_INCIDENTS_TOTAL.labels(severity=normalized.severity).inc()
             logger.info("Created new incident id=%s", incident.id)
+
+            # ── Assign SLA policy based on severity ───────────────────
+            sla_service = SLAService()
+            try:
+                await sla_service.assign_policy_for_incident(db, incident)
+                await db.flush()
+            except Exception:
+                logger.exception("Failed to assign SLA policy for new incident %s", incident.id)
+
+            # ── Auto-assign to best-fit analyst ───────────────────────
+            assigner = AutoAssigner()
+            try:
+                assigned_to = await assigner.assign_incident(db, incident)
+                if assigned_to:
+                    await db.flush()
+                    logger.info(
+                        "Auto-assigned new incident %s to analyst %s",
+                        incident.id, assigned_to,
+                    )
+            except Exception:
+                logger.exception("Failed to auto-assign incident %s", incident.id)
 
         # Link alert to incident
         alert.incident_id = incident.id

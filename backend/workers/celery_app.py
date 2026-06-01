@@ -40,6 +40,16 @@ celery_app.conf.update(
             "schedule": 3600,  # Every 60 minutes
             "options": {"expires": 1800},
         },
+        "check-sla-breaches": {
+            "task": "workers.periodic_tasks.check_sla_breaches",
+            "schedule": 300,  # Every 5 minutes
+            "options": {"expires": 240},
+        },
+        "check-incident-escalations": {
+            "task": "workers.periodic_tasks.check_incident_escalations",
+            "schedule": 300,  # Every 5 minutes
+            "options": {"expires": 240},
+        },
         # ── Optional: Nightly full IOC re-check ──────────────────────
         # Uncomment for a more thorough re-check once per day:
         # "recheck-iocs-deep": {

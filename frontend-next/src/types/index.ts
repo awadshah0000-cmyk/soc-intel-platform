@@ -143,7 +143,11 @@ export type WsEventTypeExtended =
   | "activity.created"
   | "notification.created"
   | "notification.read"
-  | "notification.read-all";
+  | "notification.read-all"
+  | "sla.policy.created"
+  | "sla.breach.created"
+  | "escalation.rule.created"
+  | "escalation.triggered";
 
 export interface WsAlertEvent {
   event: WsEventTypeExtended;
@@ -243,6 +247,160 @@ export interface UserListItem {
   email: string;
   display_name: string | null;
   role: string;
+}
+
+// ── SLA types ────────────────────────────────────────────────────────
+
+export interface SLAPolicy {
+  id: string;
+  name: string;
+  severity_level: Severity;
+  response_time_minutes: number;
+  resolution_time_minutes: number;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface SLAPolicyListResponse {
+  items: SLAPolicy[];
+  total: number;
+}
+
+export interface SLABreach {
+  id: string;
+  incident_id: string;
+  sla_policy_id: string;
+  breach_type: "response" | "resolution";
+  breached_at: string;
+  severity_snapshot: Severity;
+}
+
+// ── Escalation types ────────────────────────────────────────────────
+
+export interface EscalationRule {
+  id: string;
+  name: string;
+  description: string | null;
+  severity_level: string;
+  trigger_type: "sla_breach" | "time_based" | "status_based";
+  trigger_threshold_minutes: number | null;
+  escalation_level: number;
+  target_role: "analyst" | "manager" | "admin";
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface EscalationRuleListResponse {
+  items: EscalationRule[];
+  total: number;
+}
+
+export interface EscalationEvent {
+  id: string;
+  incident_id: string;
+  rule_id: string | null;
+  triggered_at: string;
+  escalated_from_role: string | null;
+  escalated_to_role: string;
+  escalated_to_user_id: string | null;
+  reason: string | null;
+  escalation_level: number;
+}
+
+export interface EscalationEventListResponse {
+  items: EscalationEvent[];
+  total: number;
+}
+
+export interface IncidentEscalationStatus {
+  incident_id: string;
+  escalation_level: number;
+  current_events: EscalationEvent[];
+  escalated_to_role: string | null;
+  escalated_to_user_id: string | null;
+  escalated_at: string | null;
+}
+
+// ── Assignment types ────────────────────────────────────────────────
+
+export interface AnalystWorkloadItem {
+  analyst_id: string;
+  analyst_email: string;
+  analyst_name: string | null;
+  role: string;
+  open_count: number;
+  investigating_count: number;
+  total_active: number;
+  is_overloaded: boolean;
+}
+
+export interface WorkloadResponse {
+  items: AnalystWorkloadItem[];
+  total: number;
+  max_workload: number;
+}
+
+export interface ReassignResponse {
+  incident_id: string;
+  old_assignee: string | null;
+  new_assignee: string | null;
+  reason: string;
+}
+
+export interface IncidentSLAStatus {
+  incident_id: string;
+  sla_policy_id: string | null;
+  sla_policy_name: string | null;
+  severity_level: string | null;
+  response_time_minutes: number | null;
+  resolution_time_minutes: number | null;
+  deadline_response: string | null;
+  deadline_resolution: string | null;
+  first_response_at: string | null;
+  resolution_at: string | null;
+  breached: boolean;
+  breaches: SLABreach[];
+  response_remaining_seconds: number | null;
+  resolution_remaining_seconds: number | null;
+  response_status: "ok" | "warning" | "breached" | "achieved" | "no_policy";
+  resolution_status: "ok" | "warning" | "breached" | "achieved" | "no_policy";
+}
+
+// ── Analytics / Workload types ──────────────────────────────────────────
+
+export interface SeverityCounts {
+  critical: number;
+  high: number;
+  medium: number;
+  low: number;
+}
+
+export interface AnalystAnalyticsItem {
+  analyst_id: string;
+  analyst_email: string;
+  analyst_name: string | null;
+  role: string;
+  total_active: number;
+  open_count: number;
+  investigating_count: number;
+  severity_counts: SeverityCounts;
+  avg_resolution_hours: number | null;
+  resolved_count: number;
+  active_within_sla: number;
+  active_sla_at_risk: number;
+  active_sla_breached: number;
+  risk_level: "overloaded" | "normal" | "idle";
+  is_overloaded: boolean;
+  is_idle: boolean;
+  last_active_at: string | null;
+}
+
+export interface WorkloadAnalyticsResponse {
+  items: AnalystAnalyticsItem[];
+  total: number;
+  overloaded_count: number;
+  idle_count: number;
+  overload_threshold: number;
 }
 
 // ── Entity types ────────────────────────────────────────────────────

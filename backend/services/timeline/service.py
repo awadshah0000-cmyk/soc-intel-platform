@@ -33,6 +33,9 @@ EVENT_INCIDENT_CLOSED = "incident.closed"
 EVENT_COMMENT_CREATED = "comment.created"
 EVENT_COMMENT_EDITED = "comment.edited"
 EVENT_ATTACHMENT_UPLOADED = "attachment.uploaded"
+EVENT_SLA_ASSIGNED = "sla.assigned"
+EVENT_SLA_BREACHED = "sla.breached"
+EVENT_SLA_UPDATED = "sla.updated"
 
 # Human-readable labels for event types
 EVENT_LABELS: dict[str, str] = {
@@ -45,6 +48,9 @@ EVENT_LABELS: dict[str, str] = {
     EVENT_COMMENT_CREATED: "Comment Added",
     EVENT_COMMENT_EDITED: "Comment Edited",
     EVENT_ATTACHMENT_UPLOADED: "Attachment Uploaded",
+    EVENT_SLA_ASSIGNED: "SLA Assigned",
+    EVENT_SLA_BREACHED: "SLA Breached",
+    EVENT_SLA_UPDATED: "SLA Updated",
 }
 
 

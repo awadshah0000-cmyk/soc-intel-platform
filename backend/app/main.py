@@ -13,6 +13,8 @@ from sqlalchemy import text
 
 from api import (
     activity_router,
+    analytics_router,
+    assignment_router,
     attachment_router,
     auth_router,
     audit_router,
@@ -20,12 +22,14 @@ from api import (
     decision_router,
     dlq_router,
     entity_router,
+    escalation_router,
     incident_router,
     ingest_router,
     investigation_router,
     notification_router,
     realtime_router,
     search_router,
+    sla_router,
     timeline_router,
 )
 from core.config import settings
@@ -134,6 +138,8 @@ async def capture_audit_context(request: Request, call_next):
 
 # ── Register API routes ───────────────────────────────────────────────
 app.include_router(activity_router)
+app.include_router(analytics_router)
+app.include_router(assignment_router)
 app.include_router(attachment_router)
 app.include_router(auth_router)
 app.include_router(audit_router)
@@ -147,6 +153,8 @@ app.include_router(notification_router)
 app.include_router(incident_router)
 app.include_router(realtime_router)
 app.include_router(search_router)
+app.include_router(escalation_router)
+app.include_router(sla_router)
 app.include_router(timeline_router)
 
 

@@ -29,6 +29,9 @@ import ActivityFeed from "@/components/activity-feed";
 import WorkspaceToolbar from "@/components/workspace-toolbar";
 import CommentsPanel from "@/components/comments-panel";
 import AttachmentsPanel from "@/components/attachments-panel";
+import { SLAPanel } from "@/components/sla-indicator";
+import { EscalationPanel } from "@/components/escalation-panel";
+import { WorkloadHeatmap } from "@/components/workload-heatmap";
 import { alertWs } from "@/lib/websocket";
 
 const SEVERITY_COLORS: Record<string, string> = {
@@ -138,6 +141,8 @@ export default function InvestigationPage() {
         "incident.reassigned",
         "incident.claimed",
         "activity.created",
+        "sla.breach.created",
+        "escalation.triggered",
       ];
 
       if (relevantEvents.includes(event.event)) {
@@ -548,6 +553,15 @@ export default function InvestigationPage() {
               )}
             </div>
           </div>
+
+          {/* SLA Status Panel */}
+          <SLAPanel incidentId={incidentId} />
+
+          {/* Escalation Status Panel */}
+          <EscalationPanel incidentId={incidentId} />
+
+          {/* Workload Analytics Heatmap */}
+          <WorkloadHeatmap />
 
           {/* Quick Stats */}
           <div className="glass-panel rounded-xl p-4">

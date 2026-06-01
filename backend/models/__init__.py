@@ -14,6 +14,10 @@ from models.notification import Notification
 from models.attachment import Attachment
 from models.comment import Comment
 from models.timeline_event import TimelineEvent
+from models.sla_policy import SLAPolicy
+from models.sla_breach import SLABreach
+from models.escalation_rule import EscalationRule
+from models.escalation_event import EscalationEvent
 
 __all__ = [
     "Alert",
@@ -32,5 +36,9 @@ __all__ = [
     "Notification",
     "Comment",
     "TimelineEvent",
+    "SLAPolicy",
+    "SLABreach",
+    "EscalationRule",
+    "EscalationEvent",
 ]
 

@@ -29,6 +29,7 @@ from services.auth import get_current_user, require_role
 from services.audit.service import AuditService
 from services.incidents.queue import list_incidents, VALID_STATUSES, VALID_SEVERITIES
 from services.observability import INCIDENT_OPERATIONS_TOTAL
+from services.sla.service import SLAService
 from services.timeline import TimelineService
 
 logger = logging.getLogger(__name__)
@@ -140,6 +141,13 @@ async def claim_incident(
     incident.assigned_to = _user.id
     incident.assigned_at = now
 
+    # ── Record first response for SLA (if not already set) ───────────
+    try:
+        sla_service = SLAService()
+        await sla_service.record_first_response(db, incident_id=incident.id, responded_at=now)
+    except Exception:
+        logger.exception("Failed to record first response for SLA on claim")
+
     # ── Timeline: record assignment event ───────────────────────────
     timeline = TimelineService()
     try:
@@ -216,6 +224,13 @@ async def assign_incident(
 
     incident.assigned_to = payload.assignee_id
     incident.assigned_at = now
+
+    # ── Record first response for SLA (if not already set) ───────────
+    try:
+        sla_service = SLAService()
+        await sla_service.record_first_response(db, incident_id=incident.id, responded_at=now)
+    except Exception:
+        logger.exception("Failed to record first response for SLA on assign")
 
     # ── Timeline: record assignment event ───────────────────────────
     event_type = "incident.reassigned" if old_assignee else "incident.assigned"
@@ -315,6 +330,13 @@ async def update_incident_status(
         incident.escalated_at = datetime.now(timezone.utc)
     elif payload.status == "closed":
         event_type = "incident.closed"
+        # ── Record SLA resolution timestamp ───────────────────────────
+        try:
+            sla_service = SLAService()
+            await sla_service.record_resolution(db, incident_id=incident.id)
+            await db.flush()
+        except Exception:
+            logger.exception("Failed to record SLA resolution for incident %s", incident.id)
 
     timeline = TimelineService()
     try:

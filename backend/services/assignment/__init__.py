@@ -1,0 +1,7 @@
+"""Assignment automation service."""
+
+from services.assignment.auto_assigner import AutoAssigner
+
+__all__ = [
+    "AutoAssigner",
+]

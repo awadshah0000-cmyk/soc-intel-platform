@@ -1,9 +1,13 @@
 """Incident ORM model."""
 
+from __future__ import annotations
+
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, Float, ForeignKey, JSON, String, Text, func
+from typing import Optional
+
+from sqlalchemy import DateTime, Float, ForeignKey, Integer, JSON, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from db.session import Base
@@ -38,8 +42,28 @@ class Incident(Base):
     escalated_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
-    sla_deadline: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
+    first_response_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True,
+        comment="Timestamp of first analyst response/comment"
+    )
+    resolution_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True,
+        comment="Timestamp when incident was resolved (closed)"
+    )
+    sla_policy_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("sla_policies.id"), nullable=True, index=True
+    )
+    sla_deadline_response: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True,
+        comment="Deadline for first response per SLA policy"
+    )
+    sla_deadline_resolution: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True,
+        comment="Deadline for resolution per SLA policy"
+    )
+    sla_breached: Mapped[bool] = mapped_column(
+        default=False, server_default="0", nullable=False,
+        comment="Whether any SLA has been breached for this incident"
     )
 
     created_at: Mapped[datetime] = mapped_column(
@@ -67,6 +91,21 @@ class Incident(Base):
     )
     timeline_events: Mapped[list["TimelineEvent"]] = relationship(  # noqa: F821
         "TimelineEvent", back_populates="incident", cascade="all, delete-orphan"
+    )
+    sla_breaches: Mapped[list["SLABreach"]] = relationship(  # noqa: F821
+        "SLABreach", back_populates="incident", cascade="all, delete-orphan"
+    )
+    sla_policy: Mapped[Optional["SLAPolicy"]] = relationship(  # noqa: F821
+        "SLAPolicy"
+    )
+
+    # ── Escalation ────────────────────────────────────────────────────────
+    escalation_level: Mapped[int] = mapped_column(
+        Integer, default=0, nullable=False,
+        comment="Current escalation level: 0=none, 1=analyst→manager, 2=manager→admin"
+    )
+    escalation_events: Mapped[list["EscalationEvent"]] = relationship(  # noqa: F821
+        "EscalationEvent", back_populates="incident", cascade="all, delete-orphan"
     )
 
 

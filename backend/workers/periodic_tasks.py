@@ -198,6 +198,230 @@ def scheduled_ioc_recheck(self) -> dict:
         return {"success": False, "checked": 0, "changed": 0, "error": str(exc)}
 
 
+# ═══════════════════════════════════════════════════════════════════════
+# 3. Periodic SLA breach checker
+# ═══════════════════════════════════════════════════════════════════════
+
+@celery_app.task(bind=True, max_retries=2, default_retry_delay=30)
+def check_sla_breaches(self) -> dict:
+    """Evaluate SLA compliance for all active incidents.
+
+    Runs every 1-5 minutes to detect SLA breaches.  Checks both
+    response-time and resolution-time deadlines for all incidents
+    that have an active SLA policy assigned.
+
+    * Logs a warning for each detected breach.
+    * Records a ``SLABreach`` entry per unique breach type per incident.
+    * Updates ``incident.sla_breached = True`` on the incident.
+    * Fires a timeline event and WebSocket notification for each breach.
+    """
+    logger.info("Periodic SLA breach check started")
+
+    try:
+        from db.session import async_session
+        from services.sla.service import SLAService
+        from services.timeline import TimelineService
+        from services.websocket.manager import manager
+
+        async def _do_check() -> dict:
+            async with async_session() as session:
+                sla_service = SLAService()
+                result = await sla_service.evaluate_all_active_incidents(
+                    session, limit=200
+                )
+
+                # Fire timeline events for new breaches
+                if result["new_breaches"] > 0:
+                    from models.sla_breach import SLABreach
+                    from sqlalchemy import select
+
+                    timeline = TimelineService()
+                    breaches_stmt = select(SLABreach).order_by(
+                        SLABreach.breached_at.desc()
+                    ).limit(result["new_breaches"])
+                    breaches_result = await session.execute(breaches_stmt)
+                    recent_breaches = list(breaches_result.scalars().all())
+
+                    for breach in recent_breaches:
+                        try:
+                            await timeline.record_event(
+                                session,
+                                incident_id=breach.incident_id,
+                                actor_id=None,
+                                event_type="sla.breached",
+                                title=f"SLA {breach.breach_type} deadline missed",
+                                description=(
+                                    f"SLA {breach.breach_type} target was missed "
+                                    f"(severity: {breach.severity_snapshot}). "
+                                    f"Breached at {breach.breached_at.isoformat()}."
+                                ),
+                                metadata={
+                                    "breach_id": breach.id,
+                                    "breach_type": breach.breach_type,
+                                    "severity_snapshot": breach.severity_snapshot,
+                                    "sla_policy_id": breach.sla_policy_id,
+                                    "breached_at": breach.breached_at.isoformat(),
+                                },
+                            )
+                        except Exception:
+                            logger.exception(
+                                "Failed to record timeline event for SLA breach %s",
+                                breach.id,
+                            )
+
+                        # WebSocket broadcast
+                        try:
+                            await manager.broadcast({
+                                "event": "sla.breach.created",
+                                "breach_id": breach.id,
+                                "incident_id": breach.incident_id,
+                                "breach_type": breach.breach_type,
+                                "severity_snapshot": breach.severity_snapshot,
+                                "breached_at": breach.breached_at.isoformat()
+                                if breach.breached_at else None,
+                            })
+                        except Exception:
+                            logger.exception(
+                                "WebSocket broadcast failed for sla.breach.created"
+                            )
+
+                    # ── Trigger escalation for each new breach ───────────
+                    try:
+                        from services.escalation.service import EscalationService
+                        esc_svc = EscalationService()
+                        esc_events = await esc_svc.evaluate_sla_breach(
+                            session, breach.incident_id,
+                        )
+                        for ev in esc_events:
+                            await timeline.record_event(
+                                session,
+                                incident_id=ev.incident_id,
+                                actor_id=None,
+                                event_type="escalation.triggered",
+                                title=f"Escalation triggered (level {ev.escalation_level})",
+                                description=ev.reason or "Escalation triggered by SLA breach",
+                                metadata={
+                                    "escalation_event_id": ev.id,
+                                    "rule_id": ev.rule_id,
+                                    "escalation_level": ev.escalation_level,
+                                    "escalated_to_role": ev.escalated_to_role,
+                                },
+                            )
+                            await manager.broadcast({
+                                "event": "escalation.triggered",
+                                "escalation_event_id": ev.id,
+                                "incident_id": ev.incident_id,
+                                "escalation_level": ev.escalation_level,
+                                "escalated_to_role": ev.escalated_to_role,
+                                "reason": ev.reason,
+                            })
+                    except Exception:
+                        logger.exception(
+                            "Escalation evaluation failed after SLA breach %s",
+                            breach.id,
+                        )
+
+                await session.commit()
+                return result
+
+        return asyncio.run(_do_check())
+
+    except Exception as exc:
+        logger.exception("Periodic SLA breach check failed: %s", exc)
+        return {"success": False, "checked": 0, "new_breaches": 0, "error": str(exc)}
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# 4. Periodic escalation checker
+# ═══════════════════════════════════════════════════════════════════════
+
+@celery_app.task(bind=True, max_retries=2, default_retry_delay=30)
+def check_incident_escalations(self) -> dict:
+    """Evaluate all active incidents for escalation triggers.
+
+    Runs periodically to detect:
+    1. SLA-breached incidents that need escalation
+    2. Idle incidents that exceeded the time-based threshold
+    3. Status-based escalation patterns
+
+    * Fires timeline events and WebSocket broadcasts for each escalation.
+    * Best-effort — errors never raise.
+    """
+    logger.info("Periodic escalation check started")
+
+    try:
+        from db.session import async_session
+        from services.escalation.service import EscalationService
+        from services.timeline import TimelineService
+        from services.websocket.manager import manager
+
+        async def _do_check() -> dict:
+            async with async_session() as session:
+                esc_svc = EscalationService()
+                result = await esc_svc.evaluate_all_active_incidents(
+                    session, limit=200
+                )
+
+                # Fire timeline events and WebSocket for new escalations
+                if result["new_events"] > 0:
+                    from models.escalation_event import EscalationEvent
+                    from sqlalchemy import select
+
+                    timeline = TimelineService()
+                    events_stmt = select(EscalationEvent).order_by(
+                        EscalationEvent.triggered_at.desc()
+                    ).limit(result["new_events"])
+                    events_result = await session.execute(events_stmt)
+                    new_events = list(events_result.scalars().all())
+
+                    for ev in new_events:
+                        try:
+                            await timeline.record_event(
+                                session,
+                                incident_id=ev.incident_id,
+                                actor_id=None,
+                                event_type="escalation.triggered",
+                                title=f"Escalation triggered (level {ev.escalation_level})",
+                                description=ev.reason or "Escalation triggered by automated rule",
+                                metadata={
+                                    "escalation_event_id": ev.id,
+                                    "rule_id": ev.rule_id,
+                                    "escalation_level": ev.escalation_level,
+                                    "escalated_from_role": ev.escalated_from_role,
+                                    "escalated_to_role": ev.escalated_to_role,
+                                },
+                            )
+                        except Exception:
+                            logger.exception(
+                                "Failed to record timeline event for escalation %s",
+                                ev.id,
+                            )
+
+                        try:
+                            await manager.broadcast({
+                                "event": "escalation.triggered",
+                                "escalation_event_id": ev.id,
+                                "incident_id": ev.incident_id,
+                                "escalation_level": ev.escalation_level,
+                                "escalated_from_role": ev.escalated_from_role,
+                                "escalated_to_role": ev.escalated_to_role,
+                                "reason": ev.reason,
+                            })
+                        except Exception:
+                            logger.exception(
+                                "WebSocket broadcast failed for escalation.triggered"
+                            )
+
+                await session.commit()
+                return result
+
+        return asyncio.run(_do_check())
+
+    except Exception as exc:
+        logger.exception("Periodic escalation check failed: %s", exc)
+        return {"success": False, "checked": 0, "new_events": 0, "error": str(exc)}
+
+
 # ── Helpers ───────────────────────────────────────────────────────────
 
 _VERDICT_SEVERITY = {"clean": 0, "unknown": 1, "suspicious": 2, "malicious": 3}

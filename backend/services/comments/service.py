@@ -21,6 +21,7 @@ from models.incident import Incident
 from models.user import User
 from schemas.comment import CommentCreate, CommentResponse, CommentUpdate
 from services.audit.service import AuditService
+from services.timeline import TimelineService
 from services.websocket.manager import manager
 
 logger = logging.getLogger(__name__)
@@ -91,6 +92,25 @@ class CommentService:
                 actor_email=author.email,
                 success=True,
             )
+
+        # ── Timeline: record comment.created ─────────────────────────
+        timeline = TimelineService()
+        try:
+            await timeline.record_event(
+                db,
+                incident_id=incident_id,
+                actor_id=author.id,
+                event_type="comment.created",
+                title=f"Comment by {author.display_name or author.email}",
+                description=payload.content[:500],
+                metadata={
+                    "comment_id": comment.id,
+                    "parent_comment_id": payload.parent_comment_id,
+                    "is_reply": payload.parent_comment_id is not None,
+                },
+            )
+        except Exception:
+            logger.exception("Failed to record timeline event for comment.created")
 
         # ── WebSocket broadcast ──────────────────────────────────────
         try:
@@ -222,6 +242,24 @@ class CommentService:
                 actor_email=current_user.email,
                 success=True,
             )
+
+        # ── Timeline: record comment.edited ──────────────────────────
+        timeline = TimelineService()
+        try:
+            await timeline.record_event(
+                db,
+                incident_id=comment.incident_id,
+                actor_id=current_user.id,
+                event_type="comment.edited",
+                title="Comment edited",
+                description=payload.content[:500],
+                metadata={
+                    "comment_id": comment.id,
+                    "previous_content_preview": old_content[:200],
+                },
+            )
+        except Exception:
+            logger.exception("Failed to record timeline event for comment.edited")
 
         # ── WebSocket broadcast ──────────────────────────────────────
         try:

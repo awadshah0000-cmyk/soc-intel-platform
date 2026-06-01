@@ -26,6 +26,7 @@ from services.auth import get_current_user, require_role
 from services.audit.service import AuditService
 from services.incidents.queue import list_incidents, VALID_STATUSES, VALID_SEVERITIES
 from services.observability import INCIDENT_OPERATIONS_TOTAL
+from services.timeline import TimelineService
 
 logger = logging.getLogger(__name__)
 
@@ -135,6 +136,26 @@ async def claim_incident(
 
     incident.assigned_to = _user.id
     incident.assigned_at = now
+
+    # ── Timeline: record assignment event ───────────────────────────
+    timeline = TimelineService()
+    try:
+        await timeline.record_event(
+            db,
+            incident_id=incident.id,
+            actor_id=_user.id,
+            event_type="incident.assigned",
+            title=f"Assigned to {_user.display_name or _user.email}",
+            description="Self-claimed incident",
+            metadata={
+                "assigned_to": _user.id,
+                "previous_assignee": old_assignee,
+                "method": "claim",
+            },
+        )
+    except Exception:
+        logger.exception("Failed to record timeline event for incident.claimed")
+
     await db.commit()
 
     # ── Audit trail ─────────────────────────────────────────────────
@@ -192,6 +213,28 @@ async def assign_incident(
 
     incident.assigned_to = payload.assignee_id
     incident.assigned_at = now
+
+    # ── Timeline: record assignment event ───────────────────────────
+    event_type = "incident.reassigned" if old_assignee else "incident.assigned"
+    timeline = TimelineService()
+    try:
+        await timeline.record_event(
+            db,
+            incident_id=incident.id,
+            actor_id=_user.id,
+            event_type=event_type,
+            title=f"Assigned to {assignee.display_name or assignee.email}",
+            description=f"Assigned by {_user.display_name or _user.email}",
+            metadata={
+                "assigned_to": payload.assignee_id,
+                "assigned_by": _user.id,
+                "previous_assignee": old_assignee,
+                "method": "manual",
+            },
+        )
+    except Exception:
+        logger.exception("Failed to record timeline event for incident.assigned")
+
     await db.commit()
 
     # ── Audit trail ─────────────────────────────────────────────────

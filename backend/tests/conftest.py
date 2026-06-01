@@ -72,7 +72,9 @@ async def _setup_db():
     from models.ioc import IOCResult  # noqa: F401
     from models.notification_log import NotificationLog  # noqa: F401
     from models.user import User  # noqa: F401
+    from models.attachment import Attachment  # noqa: F401
     from models.comment import Comment  # noqa: F401
+    from models.timeline_event import TimelineEvent  # noqa: F401
 
     await init_db()
     yield
@@ -82,7 +84,7 @@ async def _setup_db():
 
     # Foreign-key-safe deletion order (leaf tables first)
     async with engine.begin() as conn:
-        for table in [Comment, IOCResult, AlertEntityMap, Decision, EnrichedAlert,
+        for table in [TimelineEvent, Attachment, Comment, IOCResult, AlertEntityMap, Decision, EnrichedAlert,
                       IncidentSummary, Alert, Incident, Entity, DLQEntry,
                       AuditLog, NotificationLog, User]:
             await conn.execute(table.__table__.delete())

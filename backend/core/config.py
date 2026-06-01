@@ -49,6 +49,14 @@ class Settings(BaseSettings):
     # General API endpoints.
     rate_limit_default: str = "60/minute"
 
+    # ── Attachments ──────────────────────────────────────────────────────
+    upload_dir: str = "uploads/attachments"
+    max_upload_size_mb: int = 50
+    allowed_mime_types: str = (
+        "image/png,image/jpeg,image/gif,image/webp,application/pdf,"
+        "text/plain,text/csv,application/json,application/octet-stream"
+    )
+
     # ── Application ───────────────────────────────────────────────────────
     app_name: str = "SOC Intel Platform"
     debug: bool = False

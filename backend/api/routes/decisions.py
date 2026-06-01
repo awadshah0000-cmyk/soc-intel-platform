@@ -8,8 +8,6 @@ Actions:
 * investigate → marks incident as under investigation
 """
 
-from __future__ import annotations
-
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -24,6 +22,7 @@ from schemas.decision import DecisionCreate, DecisionResponse
 from services.auth import require_role
 from services.audit.service import AuditService
 from services.notification import get_notification_service
+from services.timeline import TimelineService
 from core.config import settings
 from services.ratelimit import limiter
 from services.observability import INCIDENT_OPERATIONS_TOTAL
@@ -95,6 +94,39 @@ async def record_decision(
 
     # ── Update incident status ───────────────────────────────────────
     incident.status = new_status
+
+    # ── Timeline: record status transition (BEFORE commit, same txn) ─
+    timeline = TimelineService()
+    try:
+        event_type_map = {
+            "escalate": "incident.escalated",
+            "dismiss": "incident.closed",
+            "investigate": "incident.status_changed",
+        }
+        tl_event_type = event_type_map.get(decision.action, "incident.status_changed")
+        tl_title_map = {
+            "escalate": "Incident escalated",
+            "dismiss": "Incident closed",
+            "investigate": "Status changed to Under Investigation",
+        }
+        await timeline.record_event(
+            db,
+            incident_id=incident.id,
+            actor_id=_user.id,
+            event_type=tl_event_type,
+            title=tl_title_map.get(decision.action, f"Status changed to {new_status}"),
+            description=decision.reason,
+            metadata={
+                "action": decision.action,
+                "old_status": old_status,
+                "new_status": new_status,
+                "analyst_id": _user.id,
+            },
+        )
+    except Exception:
+        logger.exception("Failed to record timeline event for %s", decision.action)
+
+    # ── Commit everything atomically ─────────────────────────────────
     await db.commit()
     await db.refresh(dec)
 

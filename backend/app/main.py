@@ -12,6 +12,7 @@ from slowapi.middleware import SlowAPIMiddleware
 from sqlalchemy import text
 
 from api import (
+    attachment_router,
     auth_router,
     audit_router,
     comment_router,
@@ -23,6 +24,7 @@ from api import (
     investigation_router,
     realtime_router,
     search_router,
+    timeline_router,
 )
 from core.config import settings
 from core.logging import setup_logging
@@ -129,6 +131,7 @@ async def capture_audit_context(request: Request, call_next):
 
 
 # ── Register API routes ───────────────────────────────────────────────
+app.include_router(attachment_router)
 app.include_router(auth_router)
 app.include_router(audit_router)
 app.include_router(comment_router)
@@ -140,6 +143,7 @@ app.include_router(entity_router)
 app.include_router(incident_router)
 app.include_router(realtime_router)
 app.include_router(search_router)
+app.include_router(timeline_router)
 
 
 # ── Prometheus metrics endpoint ───────────────────────────────────────

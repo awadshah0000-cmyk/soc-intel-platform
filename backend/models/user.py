@@ -39,3 +39,9 @@ class User(Base):
     comments: Mapped[list["Comment"]] = relationship(  # noqa: F821
         "Comment", back_populates="author", cascade="all, delete-orphan"
     )
+    attachments: Mapped[list["Attachment"]] = relationship(  # noqa: F821
+        "Attachment", back_populates="uploader", cascade="all, delete-orphan"
+    )
+    timeline_events: Mapped[list["TimelineEvent"]] = relationship(  # noqa: F821
+        "TimelineEvent", back_populates="actor", cascade="all, delete-orphan"
+    )

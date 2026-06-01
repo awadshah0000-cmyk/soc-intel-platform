@@ -24,12 +24,16 @@ from schemas.incident import (
     IncidentDetail,
 )
 from schemas.audit_log import AuditLogEntry, AuditLogListResponse, AuditLogFilterParams
+from schemas.attachment import AttachmentResponse, AttachmentListResponse
 from schemas.comment import CommentCreate, CommentUpdate, CommentResponse, CommentListResponse
+from schemas.timeline import TimelineEventResponse, TimelineListResponse, TimelineRecordRequest
 
 __all__ = [
     "AlertCreate",
     "AlertResponse",
     "AlertDetail",
+    "AttachmentResponse",
+    "AttachmentListResponse",
     "CurrentUserResponse",
     "LoginRequest",
     "RegisterRequest",
@@ -56,4 +60,7 @@ __all__ = [
     "CommentUpdate",
     "CommentResponse",
     "CommentListResponse",
+    "TimelineEventResponse",
+    "TimelineListResponse",
+    "TimelineRecordRequest",
 ]

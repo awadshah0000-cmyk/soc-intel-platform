@@ -5,6 +5,7 @@ import type {
   DecisionResponse,
   IncidentDetail,
   IncidentQueueResponse,
+  TimelineListResponse,
   TokenResponse,
 } from "@/types";
 
@@ -190,6 +191,30 @@ export async function getEntityProfile(
   entityId: string,
 ): Promise<EntityProfile> {
   return request<EntityProfile>(`/api/routes/entities/${entityId}`);
+}
+
+// ── Timeline ─────────────────────────────────────────────────────────
+
+export interface TimelineQuery {
+  event_types?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export async function getTimeline(
+  incidentId: string,
+  query: TimelineQuery = {},
+): Promise<TimelineListResponse> {
+  const params = new URLSearchParams();
+  Object.entries(query).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && v !== '') {
+      params.set(k, String(v));
+    }
+  });
+  const qs = params.toString();
+  return request<TimelineListResponse>(
+    `/api/routes/incidents/${incidentId}/timeline${qs ? `?${qs}` : ""}`,
+  );
 }
 
 // ── Actions (Decisions) ─────────────────────────────────────────────

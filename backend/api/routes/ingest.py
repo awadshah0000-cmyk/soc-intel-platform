@@ -50,6 +50,7 @@ from api.routes.realtime import broadcast_alert_created
 from core.config import settings
 from services.ratelimit import limiter
 from services.notification import get_notification_service
+from services.timeline import TimelineService
 from services.observability import (
     INGEST_ALERTS_TOTAL,
     INGEST_DURATION_SECONDS,
@@ -316,6 +317,28 @@ async def _ingest_pipeline(payload: IngestPayload, db: AsyncSession) -> IngestRe
             )
             score = compute_triage_score(scoring_input)
             alert.confidence_score = score.priority_score
+
+        # ── Timeline: record incident.created ────────────────────────
+        timeline = TimelineService()
+        try:
+            await timeline.record_event(
+                db,
+                incident_id=incident.id,
+                actor_id=None,
+                event_type="incident.created",
+                title=f"Incident created via {normalized.source} alert",
+                description=normalized.title,
+                metadata={
+                    "source": normalized.source,
+                    "severity": normalized.severity,
+                    "alert_id": alert.id,
+                    "fingerprint": fingerprint,
+                    "score": score.priority_score,
+                    "triage_level": score.triage_level,
+                },
+            )
+        except Exception:
+            logger.exception("Failed to record timeline event for incident.created")
 
         await db.commit()
     finally:

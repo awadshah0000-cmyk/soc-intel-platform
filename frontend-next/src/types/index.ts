@@ -147,6 +147,28 @@ export interface TelemetryMetric {
   severity?: Severity;
 }
 
+// ── Timeline types ──────────────────────────────────────────────────
+
+export interface TimelineEvent {
+  id: string;
+  incident_id: string;
+  actor_id: string | null;
+  actor_display_name: string | null;
+  event_type: string;
+  title: string;
+  description: string | null;
+  metadata: Record<string, unknown> | null;
+  created_at: string;
+}
+
+export interface TimelineListResponse {
+  items: TimelineEvent[];
+  total: number;
+  limit: number;
+  offset: number;
+  event_types: string[] | null;
+}
+
 // ── Entity types ────────────────────────────────────────────────────
 
 export interface EntityResponse {

@@ -6,7 +6,7 @@ Single-call endpoint returning:
 * extracted entities with timeline
 * triage score
 * decisions
-* enrichment placeholders
+* AI enrichment summaries (lazy-generated on first view)
 """
 
 from __future__ import annotations
@@ -64,6 +64,9 @@ async def get_investigation(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Incident {incident_id} not found",
         )
+
+    # ── AI enrichment (lazy generation on first view) ─────────────────
+    _ensure_ai_enrichment(incident, db)
 
     # ── Build response ─────────────────────────────────────────────────
     alerts_data: list[dict] = []
@@ -146,3 +149,89 @@ async def get_investigation(
         created_at=incident.created_at,
         updated_at=incident.updated_at,
     )
+
+
+# ── AI enrichment helper ──────────────────────────────────────────────
+
+
+def _ensure_ai_enrichment(incident: Incident, db: AsyncSession) -> None:
+    """Generate AI enrichment if no ``ai``-type summary exists yet.
+
+    This is a best-effort, fire-and-forget operation.  If the incident
+    already has an AI summary (generated during ingest or by a prior
+    investigation view), this is a no-op.
+
+    Otherwise, the Celery task ``enrich_ai_for_incident`` is dispatched
+    to generate the summary in the background.  The result will be
+    available on the **next** investigation fetch.
+
+    If Celery dispatch fails, a warning is logged — the investigation
+    response is always returned successfully regardless.
+    """
+    # Check if AI summary already exists
+    for summary in incident.summaries:
+        if summary.summary_type == "ai":
+            return  # Already enriched
+
+    # No AI summary — dispatch Celery task
+    try:
+        from workers.ai_tasks import enrich_ai_for_incident
+
+        # Gather context from the first alert (best-effort)
+        first_alert = incident.alerts[0] if incident.alerts else None
+        entities_data = []
+        ioc_verdict = None
+        ioc_details = []
+        triage_score = None
+        triage_level = None
+
+        if first_alert:
+            entities_data = [
+                {"entity_type": e.entity_type, "value": e.value}
+                for e in first_alert.entities
+            ]
+            if first_alert.ioc_results:
+                verdicts = [r.verdict for r in first_alert.ioc_results if r.verdict]
+                ioc_verdict = max(set(verdicts), key=verdicts.count) if verdicts else None
+                ioc_details = [
+                    {
+                        "ioc_value": r.ioc_value,
+                        "consensus_verdict": r.verdict,
+                        "consensus_confidence": r.confidence,
+                    }
+                    for r in first_alert.ioc_results
+                ]
+            if first_alert.confidence_score is not None:
+                triage_score = first_alert.confidence_score
+                if triage_score >= 80:
+                    triage_level = "critical"
+                elif triage_score >= 55:
+                    triage_level = "high"
+                elif triage_score >= 25:
+                    triage_level = "medium"
+                else:
+                    triage_level = "low"
+
+        enrich_ai_for_incident.delay(
+            incident_id=incident.id,
+            alert_id=first_alert.id if first_alert else None,
+            source=first_alert.source if first_alert else None,
+            severity=incident.severity,
+            title=incident.title,
+            event_type=first_alert.source if first_alert else None,
+            entities=entities_data,
+            ioc_verdict=ioc_verdict,
+            ioc_details=ioc_details,
+            incident_status=incident.status,
+            incident_alert_count=len(incident.alerts),
+            triage_score=triage_score,
+            triage_level=triage_level,
+        )
+        logger.debug(
+            "Dispatched Celery AI enrichment for incident=%s", incident.id,
+        )
+    except Exception:
+        logger.exception(
+            "Failed to dispatch AI enrichment for incident=%s",
+            incident.id,
+        )

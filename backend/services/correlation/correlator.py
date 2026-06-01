@@ -12,15 +12,21 @@ under concurrent ingest load:
 
 1. **PostgreSQL advisory locks** (``pg_advisory_xact_lock``) scoped to the
    fingerprint hash — serializes read-then-create for the same fingerprint.
-   SQLite is a no-op since it serializes writes at the connection level.
 
-2. ``SELECT ... FOR UPDATE`` on the fingerprint-matched alert row — locks the
-   row so entity-overlap correlations block until the first transaction
+2. **SQLite in-process per-fingerprint locks** (``asyncio.Lock``) — when
+   running against SQLite (dev), an in-process ``asyncio.Lock`` keyed by
+   fingerprint serialises concurrent correlation attempts within the same
+   worker process.  The lock is released by ``release_correlation_lock()``
+   which must be called by the caller after ``db.commit()``.
+
+3. ``SELECT ... FOR UPDATE`` on the fingerprint-matched alert row — locks
+   the row so entity-overlap correlations block until the first transaction
    commits, preventing duplicate incident creation via entity matching.
 """
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import time
@@ -63,18 +69,31 @@ class CorrelationResult:
         return "new_incident"
 
 
-async def acquire_correlation_lock(db: AsyncSession, fingerprint: str) -> None:
-    """Acquire a database-level advisory lock scoped to the fingerprint.
+# ── In-process lock registry (SQLite dev environments) ───────────────
+# Keyed by fingerprint string; created on-demand by acquire_correlation_lock.
+_in_process_locks: dict[str, asyncio.Lock] = {}
 
-    Serializes concurrent correlation attempts for the **same fingerprint**
+# Tracks which locks are currently held by acquire_correlation_lock.
+# Used by release_correlation_lock to know which lock to release.
+_held_locks: dict[str, asyncio.Lock] = {}
+
+
+async def acquire_correlation_lock(db: AsyncSession, fingerprint: str) -> None:
+    """Acquire a correlation lock scoped to the fingerprint.
+
+    Serialises concurrent correlation attempts for the **same fingerprint**
     to prevent the read-then-create race condition where two simultaneous
     requests both conclude "new incident" and create duplicate incidents.
 
-    **PostgreSQL**: uses ``pg_advisory_xact_lock()`` — transaction-scoped,
-    auto-releases on commit/rollback.
+    **PostgreSQL** (production)
+        Uses ``pg_advisory_xact_lock()`` — transaction-scoped, auto-releases
+        on commit/rollback.  Works across all worker processes.
 
-    **SQLite**: no-op — SQLite serialises all write transactions at the
-    connection level, so the race condition cannot manifest in practice.
+    **SQLite** (dev)
+        Uses an in-process ``asyncio.Lock`` keyed by fingerprint hash.
+        This serialises concurrent correlation attempts within a single
+        worker process.  **Must** be paired with ``release_correlation_lock``
+        after ``db.commit()`` to prevent deadlocks.
 
     The lock is best-effort: if it fails (e.g. unsupported database) the
     system degrades gracefully with a warning log rather than hard-failing.
@@ -97,9 +116,51 @@ async def acquire_correlation_lock(db: AsyncSession, fingerprint: str) -> None:
                 {"key": lock_key},
             )
             logger.debug("Acquired advisory lock for fingerprint=%s", fingerprint)
+        else:
+            # SQLite / dev: use in-process asyncio.Lock per fingerprint
+            if fingerprint not in _in_process_locks:
+                _in_process_locks[fingerprint] = asyncio.Lock()
+            lock = _in_process_locks[fingerprint]
+            await lock.acquire()
+            _held_locks[fingerprint] = lock
+            logger.debug("Acquired in-process lock for fingerprint=%s", fingerprint)
     except Exception:
         logger.warning(
             "Failed to acquire correlation advisory lock (non-fatal) "
+            "for fingerprint=%s", fingerprint,
+            exc_info=True,
+        )
+
+
+def release_correlation_lock(db: AsyncSession | None, fingerprint: str) -> None:
+    """Release a previously acquired in-process correlation lock.
+
+    Only relevant for SQLite/dev environments where an ``asyncio.Lock``
+    was acquired by ``acquire_correlation_lock``.
+
+    For PostgreSQL this is a no-op — the advisory lock auto-releases on
+    transaction commit/rollback.
+
+    **Must** be called after ``db.commit()`` when running on SQLite to
+    prevent deadlocking subsequent requests for the same fingerprint.
+    Safe to call even if the lock was never acquired (no-op).
+    """
+    if not fingerprint:
+        return
+
+    try:
+        if db is not None:
+            dialect = db.bind.dialect.name if db.bind else "sqlite"
+            if dialect == "postgresql":
+                return  # advisory lock auto-releases
+
+        lock = _held_locks.pop(fingerprint, None)
+        if lock is not None and lock.locked():
+            lock.release()
+            logger.debug("Released in-process lock for fingerprint=%s", fingerprint)
+    except Exception:
+        logger.warning(
+            "Failed to release correlation lock (non-fatal) "
             "for fingerprint=%s", fingerprint,
             exc_info=True,
         )

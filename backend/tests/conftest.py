@@ -58,26 +58,32 @@ async def _mock_get_current_user():
 async def _setup_db():
     """Ensure all tables exist before each test and clean data after.
 
-    Cleans all table data after each test to prevent cross-test
-    database contamination (the shared soc_intel.db is file-based).
+    Creates tables if not present; cleans all data after each test to
+    prevent cross-test contamination.
     """
+    # Import ALL models so they register with Base.metadata
+    from models.alert import Alert  # noqa: F401
+    from models.audit_log import AuditLog  # noqa: F401
+    from models.decision import Decision  # noqa: F401
+    from models.dlq_entry import DLQEntry  # noqa: F401
+    from models.entity import AlertEntityMap, Entity  # noqa: F401
+    from models.enrichment import EnrichedAlert  # noqa: F401
+    from models.incident import Incident, IncidentSummary  # noqa: F401
+    from models.ioc import IOCResult  # noqa: F401
+    from models.notification_log import NotificationLog  # noqa: F401
+    from models.user import User  # noqa: F401
+
     await init_db()
     yield
+
     # ── Clean all data after each test ─────────────────────────────────
     from db.session import engine
-    from models.alert import Alert
-    from models.decision import Decision
-    from models.dlq_entry import DLQEntry
-    from models.entity import AlertEntityMap, Entity
-    from models.enrichment import EnrichedAlert
-    from models.incident import Incident, IncidentSummary
-    from models.ioc import IOCResult
-    from models.user import User
 
     # Foreign-key-safe deletion order (leaf tables first)
     async with engine.begin() as conn:
         for table in [IOCResult, AlertEntityMap, Decision, EnrichedAlert,
-                      IncidentSummary, Alert, Incident, Entity, DLQEntry, User]:
+                      IncidentSummary, Alert, Incident, Entity, DLQEntry,
+                      AuditLog, NotificationLog, User]:
             await conn.execute(table.__table__.delete())
 
 

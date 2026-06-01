@@ -42,12 +42,10 @@ from services import (
     normalize_event,
     ioc_checker_pipeline,
 )
+from services.correlation.correlator import release_correlation_lock
 from services.dlq import record_dlq_entry
 from services.scoring import ScoreInput
 from services.auth import get_current_user, require_role
-from services.ai.enrichment import AIEnrichmentInput, generate_ai_summary
-from models.enrichment import EnrichedAlert
-from models.incident import IncidentSummary
 from api.routes.realtime import broadcast_alert_created
 from core.config import settings
 from services.ratelimit import limiter
@@ -235,83 +233,98 @@ async def _ingest_pipeline(payload: IngestPayload, db: AsyncSession) -> IngestRe
 
     await db.flush()
 
-    # ── Step 7: Correlate with incidents ──────────────────────────────
-    async with track_duration(PIPELINE_STEP_DURATION_SECONDS, {"step": "correlation"}):
-        entity_ids = [e.id for e in entity_orm_map]
-        correlation = await correlate_for_incident(
-            db,
-            fingerprint=fingerprint,
-            entity_ids=entity_ids,
-            event_timestamp=normalized.timestamp,
-        )
+    # ══ Lock acquisition + critical section under try/finally ═══════
+    # The try/finally ensures the correlation lock is released on BOTH
+    # success and failure, preventing deadlocks on the fingerprint.
+    #
+    # The correlation call (which acquires the lock) is INSIDE the try
+    # so that if it raises after acquiring the lock, the finally block
+    # still runs release_correlation_lock().
+    try:
+        # ── Step 7: Correlate with incidents ─────────────────────────
+        async with track_duration(PIPELINE_STEP_DURATION_SECONDS, {"step": "correlation"}):
+            entity_ids = [e.id for e in entity_orm_map]
+            correlation = await correlate_for_incident(
+                db,
+                fingerprint=fingerprint,
+                entity_ids=entity_ids,
+                event_timestamp=normalized.timestamp,
+            )
 
-    is_new_incident = correlation.is_new_incident
-    incident: Incident | None = correlation.matched_incident
+        is_new_incident = correlation.is_new_incident
+        incident: Incident | None = correlation.matched_incident
 
-    if correlation.is_new_incident:
-        # Create a new incident
-        incident = Incident(
-            title=normalized.title or f"Alert from {normalized.source}",
-            severity=normalized.severity,
-            description=normalized.title,
-            status="open",
-        )
-        db.add(incident)
+        if correlation.is_new_incident:
+            # Create a new incident
+            incident = Incident(
+                title=normalized.title or f"Alert from {normalized.source}",
+                severity=normalized.severity,
+                description=normalized.title,
+                status="open",
+            )
+            db.add(incident)
+            await db.flush()
+            INGEST_NEW_INCIDENTS_TOTAL.labels(severity=normalized.severity).inc()
+            logger.info("Created new incident id=%s", incident.id)
+
+        # Link alert to incident
+        alert.incident_id = incident.id
+        alert.incident = incident
+
+        # ── Step 8: IOC enrichment pipeline ───────────────────────────
+        async with track_duration(PIPELINE_STEP_DURATION_SECONDS, {"step": "ioc"}):
+            ip_addresses = [e.value for e in entity_orm_map if e.entity_type == "ip"]
+            hashes = [e.value for e in entity_orm_map if e.entity_type == "hash"]
+            domains = [e.value for e in entity_orm_map if e.entity_type == "domain"]
+            hostnames = [e.value for e in entity_orm_map if e.entity_type == "hostname"]
+
+            ioc_results_list, ioc_verdict, ioc_confidence = await ioc_checker_pipeline(
+                ip_addresses=ip_addresses,
+                hashes=hashes,
+                domains=domains,
+                hostnames=hostnames,
+            )
+
+            # Persist IOC results
+            has_malicious_ioc = ioc_verdict in ("malicious", "suspicious")
+            for result in ioc_results_list:
+                for source_result in result.source_results:
+                    ioc_record = IOCResult(
+                        alert_id=alert.id,
+                        ioc_value=result.ioc_value,
+                        source=source_result.source,
+                        verdict=source_result.verdict,
+                        confidence=source_result.confidence,
+                        raw_data=source_result.raw_data,
+                    )
+                    db.add(ioc_record)
+
         await db.flush()
-        INGEST_NEW_INCIDENTS_TOTAL.labels(severity=normalized.severity).inc()
-        logger.info("Created new incident id=%s", incident.id)
 
-    # Link alert to incident
-    alert.incident_id = incident.id
-    alert.incident = incident
+        # ── Step 9: Compute triage score ──────────────────────────────
+        async with track_duration(PIPELINE_STEP_DURATION_SECONDS, {"step": "scoring"}):
+            count_stmt = select(func.count(Alert.id)).where(Alert.incident_id == incident.id)
+            count_result = await db.execute(count_stmt)
+            alert_count = count_result.scalar() or 1
 
-    # ── Step 8: IOC enrichment pipeline ───────────────────────────────
-    async with track_duration(PIPELINE_STEP_DURATION_SECONDS, {"step": "ioc"}):
-        ip_addresses = [e.value for e in entity_orm_map if e.entity_type == "ip"]
-        hashes = [e.value for e in entity_orm_map if e.entity_type == "hash"]
-        domains = [e.value for e in entity_orm_map if e.entity_type == "domain"]
-        hostnames = [e.value for e in entity_orm_map if e.entity_type == "hostname"]
+            scoring_input = ScoreInput(
+                severity=normalized.severity,
+                repeated_entity_count=len(extracted),
+                ioc_present=has_malicious_ioc,
+                event_frequency_last_hour=alert_count,
+                incident_alert_count=alert_count,
+            )
+            score = compute_triage_score(scoring_input)
+            alert.confidence_score = score.priority_score
 
-        ioc_results_list, ioc_verdict, ioc_confidence = await ioc_checker_pipeline(
-            ip_addresses=ip_addresses,
-            hashes=hashes,
-            domains=domains,
-            hostnames=hostnames,
-        )
+        await db.commit()
+    finally:
+        # Release the correlation lock on both success and failure.
+        # PostgreSQL advisory locks auto-release on commit/rollback;
+        # SQLite in-process locks must be explicitly released here.
+        release_correlation_lock(db, fingerprint)
+    # ══ Lock released ══
 
-        # Persist IOC results
-        has_malicious_ioc = ioc_verdict in ("malicious", "suspicious")
-        for result in ioc_results_list:
-            for source_result in result.source_results:
-                ioc_record = IOCResult(
-                    alert_id=alert.id,
-                    ioc_value=result.ioc_value,
-                    source=source_result.source,
-                    verdict=source_result.verdict,
-                    confidence=source_result.confidence,
-                    raw_data=source_result.raw_data,
-                )
-                db.add(ioc_record)
-
-    await db.flush()
-
-    # ── Step 9: Compute triage score ──────────────────────────────────
-    async with track_duration(PIPELINE_STEP_DURATION_SECONDS, {"step": "scoring"}):
-        count_stmt = select(func.count(Alert.id)).where(Alert.incident_id == incident.id)
-        count_result = await db.execute(count_stmt)
-        alert_count = count_result.scalar() or 1
-
-        scoring_input = ScoreInput(
-            severity=normalized.severity,
-            repeated_entity_count=len(extracted),
-            ioc_present=has_malicious_ioc,
-            event_frequency_last_hour=alert_count,
-            incident_alert_count=alert_count,
-        )
-        score = compute_triage_score(scoring_input)
-        alert.confidence_score = score.priority_score
-
-    await db.commit()
     await db.refresh(alert)
 
     logger.info(
@@ -329,10 +342,13 @@ async def _ingest_pipeline(payload: IngestPayload, db: AsyncSession) -> IngestRe
         },
     )
 
-    # ── Step 10: AI enrichment (non-authoritative, best-effort) ──────
+    # ── Step 10: Dispatch Celery AI enrichment (fire-and-forget) ──────
     async with track_duration(PIPELINE_STEP_DURATION_SECONDS, {"step": "ai_enrichment"}):
         try:
-            ai_input = AIEnrichmentInput(
+            from workers.ai_tasks import enrich_ai_for_incident
+
+            enrich_ai_for_incident.delay(
+                incident_id=incident.id,
                 alert_id=alert.id,
                 source=normalized.source,
                 severity=normalized.severity,
@@ -348,42 +364,13 @@ async def _ingest_pipeline(payload: IngestPayload, db: AsyncSession) -> IngestRe
                     }
                     for r in ioc_results_list
                 ],
-                incident_title=incident.title,
                 incident_status=incident.status,
                 incident_alert_count=alert_count,
                 triage_score=score.priority_score,
                 triage_level=score.triage_level,
             )
-            ai_result = await generate_ai_summary(ai_input)
-            _ai_summary_text = ai_result.summary
-
-            # Persist AI summary to incident (labeled, non-authoritative)
-            summary = IncidentSummary(
-                incident_id=incident.id,
-                summary_type="ai",
-                content=ai_result.summary,
-            )
-            db.add(summary)
-
-            # Persist enriched alert record
-            enriched = EnrichedAlert(
-                alert_id=alert.id,
-                enrichment_type="ai",
-                data={
-                    "summary": ai_result.summary,
-                    "label": ai_result.label,
-                    "disclaimer": ai_result.disclaimer,
-                    "model_used": ai_result.model_used,
-                    "tokens_used": ai_result.tokens_used,
-                    "latency_ms": ai_result.latency_ms,
-                },
-                source="openrouter",
-                summary=ai_result.summary,
-            )
-            db.add(enriched)
-            await db.commit()
         except Exception:
-            logger.exception("AI enrichment (best-effort) failed — alert still persisted")
+            logger.exception("Celery AI enrichment dispatch failed — alert still persisted")
 
     # ── Step 11: Dispatch Celery IOC enrichment (fire-and-forget) ──────
     async with track_duration(PIPELINE_STEP_DURATION_SECONDS, {"step": "celery_dispatch"}):

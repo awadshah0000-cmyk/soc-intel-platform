@@ -241,6 +241,50 @@ export interface TimelineListResponse {
   event_types: string[] | null;
 }
 
+// ── Comment types ───────────────────────────────────────────────────
+
+export interface CommentResponse {
+  id: string;
+  incident_id: string;
+  author_id: string;
+  author_display_name: string | null;
+  content: string;
+  parent_comment_id: string | null;
+  is_deleted: boolean;
+  reply_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CommentListResponse {
+  items: CommentResponse[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+// ── Attachment types ─────────────────────────────────────────────────
+
+export interface AttachmentResponse {
+  id: string;
+  incident_id: string;
+  uploaded_by: string;
+  uploader_display_name: string | null;
+  filename: string;
+  content_type: string;
+  file_size: number;
+  sha256_hash: string;
+  is_deleted: boolean;
+  created_at: string;
+}
+
+export interface AttachmentListResponse {
+  items: AttachmentResponse[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
 // ── User list types ────────────────────────────────────────────────
 
 export interface UserListItem {

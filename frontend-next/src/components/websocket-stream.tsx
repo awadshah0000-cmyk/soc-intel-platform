@@ -152,7 +152,13 @@ export default function WebSocketStream({ onConnectedChange, onEventCount }: Web
         ) : (
           <div className="divide-y divide-soc-700/30">
             {events.map((evt, idx) => {
-              const sev = evt.payload.severity as Severity;
+              const payload = evt.payload;
+              const sev = (payload.severity as string) as Severity;
+              const sourceStr = String(payload.source ?? "");
+              const alertIdStr = String(payload.alert_id ?? idx);
+              const isNew = Boolean(payload.is_new_incident);
+              const scoreStr = String(payload.priority_score ?? "—");
+              const entityCountStr = String(payload.entity_count ?? "0");
               const time = evt.timestamp
                 ? new Date(evt.timestamp).toLocaleTimeString("en-US", {
                     hour: "2-digit",
@@ -163,7 +169,7 @@ export default function WebSocketStream({ onConnectedChange, onEventCount }: Web
 
               return (
                 <div
-                  key={`${evt.payload.alert_id}-${idx}`}
+                  key={`${alertIdStr}-${idx}`}
                   className={`animate-slide-in-up px-5 py-2.5 ${
                     SEVERITY_GLOW[sev] || "border-soc-700/30"
                   }`}
@@ -181,9 +187,9 @@ export default function WebSocketStream({ onConnectedChange, onEventCount }: Web
                             {sev}
                           </span>
                           <span className="truncate text-xs text-soc-300">
-                            {evt.payload.source}
+                            {sourceStr}
                           </span>
-                          {evt.payload.is_new_incident && (
+                          {isNew && (
                             <span className="flex-shrink-0 rounded bg-blue-500/15 px-1.5 py-0.5 text-[10px] font-medium text-blue-400">
                               NEW
                             </span>
@@ -194,10 +200,10 @@ export default function WebSocketStream({ onConnectedChange, onEventCount }: Web
                         </p>
                         <div className="mt-1 flex flex-wrap gap-1.5">
                           <span className="inline-flex items-center gap-1 rounded bg-soc-800/60 px-1.5 py-0.5 text-[10px] text-soc-500">
-                            Score: {evt.payload.priority_score ?? "—"}
+                            Score: {scoreStr}
                           </span>
                           <span className="inline-flex items-center gap-1 rounded bg-soc-800/60 px-1.5 py-0.5 text-[10px] text-soc-500">
-                            Entities: {evt.payload.entity_count}
+                            Entities: {entityCountStr}
                           </span>
                         </div>
                       </div>

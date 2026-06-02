@@ -339,14 +339,14 @@ export default function ActivityFeed({
                   )}
                   {item.source_type === "attachment" && item.metadata && (
                     <div className="mt-1.5 flex flex-wrap gap-1">
-                      {item.metadata.filename && (
+                      {(item.metadata.filename as string) && (
                         <span className="rounded bg-soc-700/40 px-1.5 py-0.5 text-[9px] text-soc-500">
-                          {String(item.metadata.filename)}
+                          {item.metadata.filename as string}
                         </span>
                       )}
-                      {item.metadata.content_type && (
+                      {(item.metadata.content_type as string) && (
                         <span className="rounded bg-soc-700/40 px-1.5 py-0.5 text-[9px] text-soc-500">
-                          {String(item.metadata.content_type)}
+                          {item.metadata.content_type as string}
                         </span>
                       )}
                     </div>

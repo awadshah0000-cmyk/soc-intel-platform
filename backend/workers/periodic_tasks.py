@@ -214,6 +214,7 @@ def check_sla_breaches(self) -> dict:
     * Records a ``SLABreach`` entry per unique breach type per incident.
     * Updates ``incident.sla_breached = True`` on the incident.
     * Fires a timeline event and WebSocket notification for each breach.
+    * Dispatches external notifications (Slack, Email) via NotificationService.
     """
     logger.info("Periodic SLA breach check started")
 
@@ -235,7 +236,10 @@ def check_sla_breaches(self) -> dict:
                     from models.sla_breach import SLABreach
                     from sqlalchemy import select
 
+                    from services.notification import get_notification_service
+
                     timeline = TimelineService()
+                    notifier = get_notification_service()
                     breaches_stmt = select(SLABreach).order_by(
                         SLABreach.breached_at.desc()
                     ).limit(result["new_breaches"])
@@ -285,41 +289,81 @@ def check_sla_breaches(self) -> dict:
                                 "WebSocket broadcast failed for sla.breach.created"
                             )
 
-                    # ── Trigger escalation for each new breach ───────────
-                    try:
-                        from services.escalation.service import EscalationService
-                        esc_svc = EscalationService()
-                        esc_events = await esc_svc.evaluate_sla_breach(
-                            session, breach.incident_id,
-                        )
-                        for ev in esc_events:
-                            await timeline.record_event(
+                        # ── External notification (Slack/Email) ───────
+                        try:
+                            await notifier.notify_sla_breach(
                                 session,
-                                incident_id=ev.incident_id,
-                                actor_id=None,
-                                event_type="escalation.triggered",
-                                title=f"Escalation triggered (level {ev.escalation_level})",
-                                description=ev.reason or "Escalation triggered by SLA breach",
-                                metadata={
-                                    "escalation_event_id": ev.id,
-                                    "rule_id": ev.rule_id,
-                                    "escalation_level": ev.escalation_level,
-                                    "escalated_to_role": ev.escalated_to_role,
+                                incident_id=breach.incident_id,
+                                breach_type=breach.breach_type,
+                                severity=breach.severity_snapshot,
+                                incident_title=f"Incident {breach.incident_id[:8]}",
+                                sla_policy_name=breach.sla_policy_id,
+                                additional_metadata={
+                                    "breach_id": breach.id,
+                                    "source": "periodic_sla_check",
                                 },
                             )
-                            await manager.broadcast({
-                                "event": "escalation.triggered",
-                                "escalation_event_id": ev.id,
-                                "incident_id": ev.incident_id,
-                                "escalation_level": ev.escalation_level,
-                                "escalated_to_role": ev.escalated_to_role,
-                                "reason": ev.reason,
-                            })
-                    except Exception:
-                        logger.exception(
-                            "Escalation evaluation failed after SLA breach %s",
-                            breach.id,
-                        )
+                        except Exception:
+                            logger.exception(
+                                "External notification failed for SLA breach %s",
+                                breach.id,
+                            )
+
+                        # ── Trigger escalation for each new breach ───────
+                        try:
+                            from services.escalation.service import EscalationService
+                            esc_svc = EscalationService()
+                            esc_events = await esc_svc.evaluate_sla_breach(
+                                session, breach.incident_id,
+                            )
+                            for ev in esc_events:
+                                await timeline.record_event(
+                                    session,
+                                    incident_id=ev.incident_id,
+                                    actor_id=None,
+                                    event_type="escalation.triggered",
+                                    title=f"Escalation triggered (level {ev.escalation_level})",
+                                    description=ev.reason or "Escalation triggered by SLA breach",
+                                    metadata={
+                                        "escalation_event_id": ev.id,
+                                        "rule_id": ev.rule_id,
+                                        "escalation_level": ev.escalation_level,
+                                        "escalated_to_role": ev.escalated_to_role,
+                                    },
+                                )
+                                await manager.broadcast({
+                                    "event": "escalation.triggered",
+                                    "escalation_event_id": ev.id,
+                                    "incident_id": ev.incident_id,
+                                    "escalation_level": ev.escalation_level,
+                                    "escalated_to_role": ev.escalated_to_role,
+                                    "reason": ev.reason,
+                                })
+
+                                # ── Escalation external notification ────────
+                                try:
+                                    await notifier.notify_escalation_event(
+                                        session,
+                                        incident_id=ev.incident_id,
+                                        incident_title=f"Incident {ev.incident_id[:8]}",
+                                        escalation_level=ev.escalation_level,
+                                        escalated_to_role=ev.escalated_to_role,
+                                        reason=ev.reason,
+                                        additional_metadata={
+                                            "escalation_event_id": ev.id,
+                                            "source": "sla_breach_escalation",
+                                        },
+                                    )
+                                except Exception:
+                                    logger.exception(
+                                        "Escalation notification failed for event %s",
+                                        ev.id,
+                                    )
+                        except Exception:
+                            logger.exception(
+                                "Escalation evaluation failed after SLA breach %s",
+                                breach.id,
+                            )
 
                 await session.commit()
                 return result
@@ -366,8 +410,10 @@ def check_incident_escalations(self) -> dict:
                 if result["new_events"] > 0:
                     from models.escalation_event import EscalationEvent
                     from sqlalchemy import select
+                    from services.notification import get_notification_service
 
                     timeline = TimelineService()
+                    notifier = get_notification_service()
                     events_stmt = select(EscalationEvent).order_by(
                         EscalationEvent.triggered_at.desc()
                     ).limit(result["new_events"])
@@ -412,6 +458,26 @@ def check_incident_escalations(self) -> dict:
                                 "WebSocket broadcast failed for escalation.triggered"
                             )
 
+                        # ── External notification (Slack/Email) ────────
+                        try:
+                            await notifier.notify_escalation_event(
+                                session,
+                                incident_id=ev.incident_id,
+                                incident_title=f"Incident {ev.incident_id[:8]}",
+                                escalation_level=ev.escalation_level,
+                                escalated_to_role=ev.escalated_to_role,
+                                reason=ev.reason,
+                                additional_metadata={
+                                    "escalation_event_id": ev.id,
+                                    "source": "periodic_escalation_check",
+                                },
+                            )
+                        except Exception:
+                            logger.exception(
+                                "Escalation notification failed for event %s",
+                                ev.id,
+                            )
+
                 await session.commit()
                 return result
 
@@ -420,6 +486,139 @@ def check_incident_escalations(self) -> dict:
     except Exception as exc:
         logger.exception("Periodic escalation check failed: %s", exc)
         return {"success": False, "checked": 0, "new_events": 0, "error": str(exc)}
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# 5. Analyst overload detection
+# ═══════════════════════════════════════════════════════════════════════
+
+@celery_app.task(bind=True, max_retries=2, default_retry_delay=30)
+def check_analyst_overload(self) -> dict:
+    """Detect overloaded analysts and dispatch notifications.
+
+    Queries the workload analytics service to find analysts whose
+    active incident count exceeds the overload threshold.  For each
+    overloaded analyst:
+    * Sends external notifications (Slack, Email) via NotificationService.
+    * Broadcasts a WebSocket ``analyst.overloaded`` event.
+    * Creates in-app notifications via the NotificationService.
+
+    Runs periodically to give managers visibility into workforce strain.
+    """
+    logger.info("Periodic analyst overload check started")
+
+    try:
+        from db.session import async_session
+        from services.analytics.workload_service import WorkloadAnalyticsService
+        from services.websocket.manager import manager
+        from services.notification import get_notification_service
+
+        async def _do_check() -> dict:
+            async with async_session() as session:
+                service = WorkloadAnalyticsService()
+                analytics = await service.get_workload_analytics(session)
+
+                overloaded = [a for a in analytics if a["is_overloaded"]]
+                if not overloaded:
+                    logger.info("Analyst overload check: no overloaded analysts")
+                    return {"checked": len(analytics), "overloaded": 0, "notified": 0}
+
+                notifier = get_notification_service()
+                notified_count = 0
+
+                for analyst in overloaded:
+                    # ── External notification (Slack/Email) ──────────
+                    try:
+                        incident_ids = []  # We don't fetch individual IDs here
+                        await notifier.notify_analyst_overloaded(
+                            session,
+                            analyst_id=analyst["analyst_id"],
+                            analyst_name=analyst["analyst_name"] or analyst["analyst_email"],
+                            current_load=analyst["total_active"],
+                            overload_threshold=service.overload_threshold,
+                            incident_ids=incident_ids,
+                            additional_metadata={
+                                "source": "periodic_overload_check",
+                            },
+                        )
+                        notified_count += 1
+                    except Exception:
+                        logger.exception(
+                            "Overload notification failed for analyst %s",
+                            analyst["analyst_id"],
+                        )
+
+                    # ── WebSocket broadcast ──────────────────────────
+                    try:
+                        await manager.broadcast({
+                            "event": "analyst.overloaded",
+                            "analyst_id": analyst["analyst_id"],
+                            "analyst_name": analyst["analyst_name"] or analyst["analyst_email"],
+                            "analyst_email": analyst["analyst_email"],
+                            "total_active": analyst["total_active"],
+                            "overload_threshold": service.overload_threshold,
+                            "severity_counts": analyst.get("severity_counts", {}),
+                        })
+                    except Exception:
+                        logger.exception(
+                            "WebSocket broadcast failed for analyst.overloaded"
+                        )
+
+                    # ── In-app notifications (for manager role users) ─
+                    try:
+                        from services.notifications.service import NotificationService as InAppNotificationService
+                        from models.user import User
+                        from sqlalchemy import select
+
+                        # Notify managers and admins about the overload
+                        mgr_stmt = select(User).where(
+                            User.role.in_(["manager", "admin"]),
+                            User.is_active.is_(True),
+                        )
+                        mgr_result = await session.execute(mgr_stmt)
+                        managers = list(mgr_result.scalars().all())
+
+                        in_app = InAppNotificationService()
+                        for mgr in managers:
+                            try:
+                                await in_app.create_notification(
+                                    session,
+                                    user_id=mgr.id,
+                                    type="analyst_overload",
+                                    title=f"Analyst Overloaded: {analyst['analyst_name'] or analyst['analyst_email']}",
+                                    message=(
+                                        f"{analyst['analyst_name'] or analyst['analyst_email']} has "
+                                        f"{analyst['total_active']} active incidents "
+                                        f"(threshold: {service.overload_threshold}). "
+                                        f"Consider reassigning some incidents."
+                                    ),
+                                )
+                            except Exception:
+                                logger.exception(
+                                    "In-app notification failed for manager %s",
+                                    mgr.id,
+                                )
+                    except Exception:
+                        logger.exception(
+                            "Failed to create in-app notifications for analyst overload"
+                        )
+
+                await session.commit()
+                logger.info(
+                    "Analyst overload check complete: %d analysts checked, %d overloaded, %d notified",
+                    len(analytics), len(overloaded), notified_count,
+                )
+                return {
+                    "checked": len(analytics),
+                    "overloaded": len(overloaded),
+                    "notified": notified_count,
+                }
+
+        return asyncio.run(_do_check())
+
+    except Exception as exc:
+        logger.exception("Analyst overload check failed: %s", exc)
+        return {"success": False, "checked": 0, "overloaded": 0, "notified": 0, "error": str(exc)}
 
 
 # ── Helpers ───────────────────────────────────────────────────────────

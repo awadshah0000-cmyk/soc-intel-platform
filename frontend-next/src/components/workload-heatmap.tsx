@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import {
   AlertTriangle,
   RefreshCw,
@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import type { AnalystAnalyticsItem } from "@/types";
 import { getWorkloadAnalytics } from "@/lib/api";
+import { alertWs } from "@/lib/websocket";
 
 // ── Severity cell colors (heatmap intensity) ─────────────────────────
 
@@ -140,6 +141,16 @@ const TEAM_OPTIONS = [
   { value: "analyst", label: "Analyst" },
 ];
 
+const WORKLOAD_REFRESH_EVENTS = [
+  "incident.updated",
+  "incident.status_changed",
+  "incident.assigned",
+  "incident.reassigned",
+  "incident.claimed",
+  "incident.created",
+  "sla.breach.created",
+];
+
 export function WorkloadHeatmap() {
   const [items, setItems] = useState<AnalystAnalyticsItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -149,6 +160,7 @@ export function WorkloadHeatmap() {
   const [severityFilter, setSeverityFilter] = useState<string | null>(null);
   const [teamFilter, setTeamFilter] = useState<string | null>(null);
   const [overloadThreshold, setOverloadThreshold] = useState(10);
+  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const fetchAnalytics = useCallback(async () => {
     setError(null);
@@ -170,6 +182,27 @@ export function WorkloadHeatmap() {
   useEffect(() => {
     fetchAnalytics();
   }, [fetchAnalytics]);
+
+  // ── Real-time WebSocket updates ─────────────────────────────────
+  useEffect(() => {
+    // Only subscribe if the panel is expanded
+    if (!expanded) return;
+
+    const unsub = alertWs.subscribe((event) => {
+      if (!WORKLOAD_REFRESH_EVENTS.includes(event.event)) return;
+
+      // Debounce: avoid re-fetching rapidly on burst events
+      if (debounceRef.current) clearTimeout(debounceRef.current);
+      debounceRef.current = setTimeout(() => {
+        fetchAnalytics();
+      }, 2000);
+    });
+
+    return () => {
+      unsub();
+      if (debounceRef.current) clearTimeout(debounceRef.current);
+    };
+  }, [expanded, fetchAnalytics]);
 
   const handleRefresh = useCallback(() => {
     setRefreshing(true);

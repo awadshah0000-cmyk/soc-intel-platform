@@ -50,6 +50,11 @@ celery_app.conf.update(
             "schedule": 300,  # Every 5 minutes
             "options": {"expires": 240},
         },
+        "check-analyst-overload": {
+            "task": "workers.periodic_tasks.check_analyst_overload",
+            "schedule": 300,  # Every 5 minutes
+            "options": {"expires": 240},
+        },
         # ── Optional: Nightly full IOC re-check ──────────────────────
         # Uncomment for a more thorough re-check once per day:
         # "recheck-iocs-deep": {

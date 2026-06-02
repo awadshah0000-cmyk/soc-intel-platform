@@ -147,7 +147,8 @@ export type WsEventTypeExtended =
   | "sla.policy.created"
   | "sla.breach.created"
   | "escalation.rule.created"
-  | "escalation.triggered";
+  | "escalation.triggered"
+  | "analyst.overloaded";
 
 export interface WsAlertEvent {
   event: WsEventTypeExtended;

@@ -412,6 +412,136 @@ class TestSLABreachEscalationIntegration:
 
             await session.rollback()
 
+    async def test_multiple_concurrent_sla_breaches_all_trigger_escalation(self, client: AsyncClient):
+        """Multiple concurrent SLA breaches each independently trigger escalation.
+
+        Creates N incidents with breach conditions, triggers SLA evaluation for
+        each, then verifies escalation events are created for EVERY incident
+        (not just the last one). This guards against the bug where the escalation
+        trigger loop iterates over breach IDs but only processes the final one.
+        """
+        from services.escalation.service import EscalationService
+        from services.sla.service import SLAService
+        from models.incident import Incident
+        from models.sla_policy import SLAPolicy
+        from models.escalation_rule import EscalationRule
+        from models.escalation_event import EscalationEvent
+        from sqlalchemy import select, func
+        from db.session import async_session
+        from datetime import datetime, timedelta, timezone
+
+        # Create escalation rule for SLA breaches
+        rule_resp = await client.post("/api/routes/escalation/rules", json={
+            "name": "Multiple Breach → Manager",
+            "severity_level": "*",
+            "trigger_type": "sla_breach",
+            "escalation_level": 1,
+            "target_role": "manager",
+            "is_active": True,
+        })
+        assert rule_resp.status_code == 201
+
+        NUM_INCIDENTS = 5
+
+        async with async_session() as session:
+            now = datetime.now(timezone.utc)
+
+            # Create one SLA policy shared by all incidents
+            policy = SLAPolicy(
+                name="Multi-breach SLA",
+                severity_level="high",
+                response_time_minutes=1,
+                resolution_time_minutes=60,
+                is_active=True,
+            )
+            session.add(policy)
+            await session.flush()
+
+            # Create N incidents, each with a breached SLA deadline
+            incident_ids = []
+            for i in range(NUM_INCIDENTS):
+                incident = Incident(
+                    title=f"Concurrent Breach Test #{i}",
+                    severity="high",
+                    status="open",
+                    sla_policy_id=policy.id,
+                    sla_deadline_response=now - timedelta(minutes=5),  # Already breached
+                    sla_deadline_resolution=now + timedelta(hours=2),
+                    first_response_at=None,
+                    resolution_at=None,
+                    sla_breached=False,
+                )
+                session.add(incident)
+                await session.flush()
+                await session.refresh(incident)
+                incident_ids.append(incident.id)
+
+            # Evaluate SLA breaches for ALL incidents
+            sla_svc = SLAService()
+            esc_svc = EscalationService()
+            total_breaches = 0
+            total_escalations = 0
+
+            for inc_id in incident_ids:
+                # Fetch incident
+                stmt = select(Incident).where(Incident.id == inc_id)
+                result = await session.execute(stmt)
+                incident = result.scalar_one_or_none()
+                assert incident is not None
+
+                # Detect SLA breach
+                breaches = await sla_svc.evaluate_and_check_breaches(session, incident)
+                if breaches:
+                    total_breaches += len(breaches)
+
+                # Trigger escalation from SLA breach
+                events = await esc_svc.evaluate_sla_breach(session, inc_id)
+                total_escalations += len(events)
+
+            await session.flush()
+
+            # Assertions
+
+            # 1. Each incident should have exactly one SLA breach (response deadline)
+            assert total_breaches == NUM_INCIDENTS, (
+                f"Expected exactly {NUM_INCIDENTS} total SLA breaches "
+                f"(one per incident), got {total_breaches}"
+            )
+
+            # 2. Each incident should trigger an escalation event
+            assert total_escalations == NUM_INCIDENTS, (
+                f"Expected exactly {NUM_INCIDENTS} escalation events "
+                f"(one per incident), got {total_escalations}"
+            )
+
+            # 3. Verify each incident has exactly one escalation event
+            for inc_id in incident_ids:
+                ev_count_stmt = select(func.count(EscalationEvent.id)).where(
+                    EscalationEvent.incident_id == inc_id,
+                )
+                ev_count_result = await session.execute(ev_count_stmt)
+                ev_count = ev_count_result.scalar() or 0
+
+                assert ev_count == 1, (
+                    f"Incident {inc_id[:8]} should have exactly 1 escalation event, "
+                    f"got {ev_count}"
+                )
+
+            # 4. Verify the escalation events have correct target role
+            for inc_id in incident_ids:
+                ev_stmt = select(EscalationEvent).where(
+                    EscalationEvent.incident_id == inc_id,
+                )
+                ev_result = await session.execute(ev_stmt)
+                ev = ev_result.scalar_one_or_none()
+                assert ev is not None
+                assert ev.escalated_to_role == "manager", (
+                    f"Expected escalation to manager, got {ev.escalated_to_role}"
+                )
+                assert ev.incident_id == inc_id
+
+            await session.rollback()
+
 
 # ═══════════════════════════════════════════════════════════════════════
 # 5. Escalation Event History

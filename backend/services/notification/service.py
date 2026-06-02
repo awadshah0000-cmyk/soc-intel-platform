@@ -296,6 +296,133 @@ class NotificationService:
             },
         )
 
+    # ── Escalation-driven notifications ───────────────────────────────
+
+    async def notify_sla_breach(
+        self,
+        db: AsyncSession,
+        *,
+        incident_id: str,
+        breach_type: str,
+        severity: str,
+        incident_title: str,
+        sla_policy_name: str | None = None,
+        additional_metadata: dict | None = None,
+    ) -> list[dict]:
+        """Notify when an SLA breach is detected.
+
+        Dispatches to all configured providers (Slack, Email).
+        """
+        metadata = {
+            "event_type": "sla.breached",
+            "incident_id": incident_id,
+            "breach_type": breach_type,
+            "severity": severity,
+            "sla_policy_name": sla_policy_name or "",
+            **(additional_metadata or {}),
+        }
+
+        severity_icon = "🔴" if severity == "critical" else ("🟠" if severity == "high" else "🟡")
+
+        return await self.notify(
+            db,
+            event_type="sla.breached",
+            title=f"{severity_icon} SLA Breach: {incident_title[:80]}",
+            body=(
+                f"Incident: {incident_title}\n"
+                f"Breach Type: {breach_type}\n"
+                f"Severity: {severity}\n"
+                f"Policy: {sla_policy_name or 'N/A'}\n"
+                f"Incident ID: {incident_id}"
+            ),
+            target_type="incident",
+            target_id=incident_id,
+            metadata=metadata,
+        )
+
+    async def notify_escalation_event(
+        self,
+        db: AsyncSession,
+        *,
+        incident_id: str,
+        incident_title: str,
+        escalation_level: int,
+        escalated_to_role: str,
+        reason: str | None = None,
+        additional_metadata: dict | None = None,
+    ) -> list[dict]:
+        """Notify when an incident is escalated.
+
+        Dispatches to all configured providers (Slack, Email).
+        """
+        metadata = {
+            "event_type": "incident.escalated",
+            "incident_id": incident_id,
+            "escalation_level": str(escalation_level),
+            "escalated_to_role": escalated_to_role,
+            "reason": reason or "",
+            **(additional_metadata or {}),
+        }
+
+        level_indicator = "🚨" if escalation_level >= 2 else "⚠️"
+
+        return await self.notify(
+            db,
+            event_type="incident.escalated",
+            title=f"{level_indicator} Escalation Level {escalation_level}: {incident_title[:80]}",
+            body=(
+                f"Incident: {incident_title}\n"
+                f"Escalation Level: {escalation_level}\n"
+                f"Escalated To: {escalated_to_role}\n"
+                f"Reason: {reason or 'No reason provided'}\n"
+                f"Incident ID: {incident_id}"
+            ),
+            target_type="incident",
+            target_id=incident_id,
+            metadata=metadata,
+        )
+
+    async def notify_analyst_overloaded(
+        self,
+        db: AsyncSession,
+        *,
+        analyst_id: str,
+        analyst_name: str,
+        current_load: int,
+        overload_threshold: int,
+        incident_ids: list[str] | None = None,
+        additional_metadata: dict | None = None,
+    ) -> list[dict]:
+        """Notify when an analyst is overloaded.
+
+        Dispatches to all configured providers (Slack, Email).
+        """
+        metadata = {
+            "event_type": "analyst.overloaded",
+            "analyst_id": analyst_id,
+            "analyst_name": analyst_name,
+            "current_load": str(current_load),
+            "overload_threshold": str(overload_threshold),
+            "incident_ids": ",".join(incident_ids or []),
+            **(additional_metadata or {}),
+        }
+
+        return await self.notify(
+            db,
+            event_type="analyst.overloaded",
+            title=f"🔴 Analyst Overloaded: {analyst_name}",
+            body=(
+                f"Analyst: {analyst_name}\n"
+                f"Current Load: {current_load} active incidents\n"
+                f"Overload Threshold: {overload_threshold}\n"
+                f"Excess: {max(0, current_load - overload_threshold)} over threshold\n"
+                f"Analyst ID: {analyst_id}"
+            ),
+            target_type="analyst",
+            target_id=analyst_id,
+            metadata=metadata,
+        )
+
     # ── Throttling ────────────────────────────────────────────────────
 
     def _check_throttle(self, event_type: str, target_id: str | None) -> bool:

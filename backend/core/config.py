@@ -49,6 +49,13 @@ class Settings(BaseSettings):
     # General API endpoints.
     rate_limit_default: str = "60/minute"
 
+    # ── Jira Integration ─────────────────────────────────────────────────
+    jira_url: str = ""
+    jira_email: str = ""
+    jira_api_token: str = ""
+    jira_default_project_key: str = "SOC"
+    jira_default_issue_type: str = "task"
+
     # ── Attachments ──────────────────────────────────────────────────────
     upload_dir: str = "uploads/attachments"
     max_upload_size_mb: int = 50

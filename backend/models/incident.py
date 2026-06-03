@@ -66,6 +66,16 @@ class Incident(Base):
         comment="Whether any SLA has been breached for this incident"
     )
 
+    # ── External integrations ────────────────────────────────────────────
+    jira_issue_key: Mapped[str | None] = mapped_column(
+        String(100), nullable=True,
+        comment="Jira issue key (e.g. SEC-123)"
+    )
+    jira_issue_url: Mapped[str | None] = mapped_column(
+        String(500), nullable=True,
+        comment="Full URL to the Jira issue"
+    )
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), index=True
     )

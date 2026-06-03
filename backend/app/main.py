@@ -26,6 +26,7 @@ from api import (
     incident_router,
     ingest_router,
     investigation_router,
+    jira_router,
     notification_router,
     realtime_router,
     search_router,
@@ -147,6 +148,7 @@ app.include_router(comment_router)
 app.include_router(dlq_router)
 app.include_router(ingest_router)
 app.include_router(investigation_router)
+app.include_router(jira_router)
 app.include_router(decision_router)
 app.include_router(entity_router)
 app.include_router(notification_router)

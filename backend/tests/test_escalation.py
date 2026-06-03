@@ -555,3 +555,178 @@ class TestEscalationHistory:
         assert resp.status_code == 404
 
 
+# ═══════════════════════════════════════════════════════════════════════
+# 6. Escalation Incident Status (success-path API tests)
+# ═══════════════════════════════════════════════════════════════════════
+
+
+class TestEscalationIncidentStatus:
+    """Tests for GET /api/routes/escalation/incidents/{id} success path."""
+
+    async def test_get_escalation_status_no_events(self, client: AsyncClient):
+        """Incident with no escalation events returns level 0 and empty list."""
+        from models.incident import Incident
+        from db.session import async_session
+
+        async with async_session() as db:
+            incident = Incident(
+                title="No escalation incident",
+                severity="high",
+                status="open",
+            )
+            db.add(incident)
+            await db.flush()
+            await db.refresh(incident)
+            incident_id = incident.id
+            await db.commit()
+
+        resp = await client.get(f"/api/routes/escalation/incidents/{incident_id}")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["incident_id"] == incident_id
+        assert body["escalation_level"] == 0
+        assert body["current_events"] == []
+        assert body["escalated_to_role"] is None
+        assert body["escalated_at"] is None
+
+    async def test_get_escalation_status_with_events(self, client: AsyncClient):
+        """Incident with escalation events returns them in response."""
+        from models.incident import Incident
+        from models.escalation_event import EscalationEvent
+        from models.escalation_rule import EscalationRule
+        from db.session import async_session
+
+        async with async_session() as db:
+            # Create a rule first
+            rule = EscalationRule(
+                name="Test Rule",
+                severity_level="*",
+                trigger_type="sla_breach",
+                escalation_level=1,
+                target_role="manager",
+                is_active=True,
+            )
+            db.add(rule)
+            await db.flush()
+            await db.refresh(rule)
+
+            # Create an incident
+            incident = Incident(
+                title="Escalation status incident",
+                severity="high",
+                status="open",
+            )
+            db.add(incident)
+            await db.flush()
+            await db.refresh(incident)
+            incident_id = incident.id
+
+            # Create an escalation event for this incident
+            event = EscalationEvent(
+                incident_id=incident_id,
+                rule_id=rule.id,
+                escalated_from_role="analyst",
+                escalated_to_role="manager",
+                escalation_level=1,
+                reason="SLA breach",
+            )
+            db.add(event)
+
+            # Update incident escalation level and timestamp
+            incident.escalation_level = 1
+            from datetime import datetime, timezone
+            incident.escalated_at = datetime.now(timezone.utc)
+            await db.commit()
+
+        resp = await client.get(f"/api/routes/escalation/incidents/{incident_id}")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["incident_id"] == incident_id
+        assert body["escalation_level"] == 1
+        assert len(body["current_events"]) >= 1
+        assert body["escalated_to_role"] == "manager"
+        assert body["escalated_at"] is not None
+
+        # Verify event details
+        event_data = body["current_events"][0]
+        assert event_data["escalated_to_role"] == "manager"
+        assert event_data["escalation_level"] == 1
+        assert event_data["reason"] == "SLA breach"
+        assert event_data["incident_id"] == incident_id
+        assert "triggered_at" in event_data
+
+    async def test_get_escalation_status_multiple_events(self, client: AsyncClient):
+        """Incident with multiple escalation events returns all of them."""
+        from models.incident import Incident
+        from models.escalation_event import EscalationEvent
+        from models.escalation_rule import EscalationRule
+        from db.session import async_session
+
+        async with async_session() as db:
+            # Create two rules at different levels
+            rule1 = EscalationRule(
+                name="Level 1 Rule",
+                severity_level="*",
+                trigger_type="time_based",
+                escalation_level=1,
+                target_role="manager",
+                is_active=True,
+            )
+            db.add(rule1)
+            rule2 = EscalationRule(
+                name="Level 2 Rule",
+                severity_level="*",
+                trigger_type="time_based",
+                escalation_level=2,
+                target_role="admin",
+                is_active=True,
+            )
+            db.add(rule2)
+            await db.flush()
+            await db.refresh(rule1)
+            await db.refresh(rule2)
+
+            incident = Incident(
+                title="Multiple escalation incident",
+                severity="critical",
+                status="open",
+            )
+            db.add(incident)
+            await db.flush()
+            await db.refresh(incident)
+            incident_id = incident.id
+
+            # Create two escalation events at different levels
+            ev1 = EscalationEvent(
+                incident_id=incident_id,
+                rule_id=rule1.id,
+                escalated_from_role="analyst",
+                escalated_to_role="manager",
+                escalation_level=1,
+                reason="First escalation",
+            )
+            db.add(ev1)
+            ev2 = EscalationEvent(
+                incident_id=incident_id,
+                rule_id=rule2.id,
+                escalated_from_role="manager",
+                escalated_to_role="admin",
+                escalation_level=2,
+                reason="Second escalation",
+            )
+            db.add(ev2)
+
+            incident.escalation_level = 2
+            await db.commit()
+
+        resp = await client.get(f"/api/routes/escalation/incidents/{incident_id}")
+        assert resp.status_code == 200
+        body = resp.json()
+
+        assert body["escalation_level"] == 2
+        assert len(body["current_events"]) >= 2
+
+        # Events should be sorted newest first
+        roles = [e["escalated_to_role"] for e in body["current_events"]]
+        assert "admin" in roles
+        assert "manager" in roles

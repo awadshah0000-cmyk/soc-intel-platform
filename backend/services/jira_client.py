@@ -5,6 +5,7 @@ Uses ``httpx`` for async HTTP (consistent with the rest of the codebase).
 
 from __future__ import annotations
 
+import base64
 import logging
 from urllib.parse import urljoin
 
@@ -13,20 +14,6 @@ import httpx
 logger = logging.getLogger(__name__)
 
 _JIRA_API_BASE = "/rest/api/3"
-
-
-def _build_url(base_url: str, path: str) -> str:
-    """Join the Jira base URL with an API path."""
-    return urljoin(base_url.rstrip("/") + "/", path.lstrip("/"))
-
-
-def _auth_header(email: str, api_token: str) -> dict[str, str]:
-    """Return the HTTP Basic Auth header for Jira."""
-    import base64
-
-    credentials = f"{email}:{api_token}"
-    encoded = base64.b64encode(credentials.encode()).decode()
-    return {"Authorization": f"Basic {encoded}"}
 
 
 async def create_issue(
@@ -45,11 +32,15 @@ async def create_issue(
 
     Raises ``httpx.HTTPError`` on failure.
     """
-    url = _build_url(base_url, f"{_JIRA_API_BASE}/issue")
+    url = urljoin(base_url.rstrip("/") + "/", f"{_JIRA_API_BASE.lstrip('/')}/issue")
+
+    credentials = f"{email}:{api_token}"
+    encoded = base64.b64encode(credentials.encode()).decode()
+
     headers = {
         "Accept": "application/json",
         "Content-Type": "application/json",
-        **_auth_header(email, api_token),
+        "Authorization": f"Basic {encoded}",
     }
 
     payload = {

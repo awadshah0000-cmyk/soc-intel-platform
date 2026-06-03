@@ -1,4 +1,4 @@
-"""Integration tests for search API routes — incidents, entities, IOCs, and operational views.
+"""Tests for the search API routes — incidents, entities, IOCs, and operational views.
 
 Tests cover all six search endpoints:
 * ``GET /api/routes/search/incidents``
@@ -343,3 +343,116 @@ async def test_search_analyst_workload(client: AsyncClient):
     assert resp.status_code == 200
     body = resp.json()
     assert isinstance(body, list)
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# Stale-incidents functional tests (PostgreSQL only)
+# ═══════════════════════════════════════════════════════════════════════
+
+
+@pytest.mark.skipif(
+    "sqlite" in os.environ.get("TEST_DATABASE_URL", "sqlite"),
+    reason="Stale-incidents uses PostgreSQL INTERVAL syntax not supported on SQLite",
+)
+@pytest.mark.asyncio
+async def test_stale_incidents_detects_stale(client: AsyncClient):
+    """GET /search/stale-incidents returns incidents with old updated_at."""
+    from datetime import timedelta
+    from sqlalchemy import update
+
+    # Seed an incident with a very old updated_at
+    async with async_session() as session:
+        inc = Incident(
+            title="Stale incident",
+            severity="medium",
+            status="open",
+        )
+        session.add(inc)
+        await session.flush()
+        await session.refresh(inc)
+
+        # Directly set updated_at to 48 hours ago
+        old_time = datetime.now(timezone.utc) - timedelta(hours=48)
+        stmt = update(Incident).where(Incident.id == inc.id).values(
+            updated_at=old_time
+        )
+        await session.execute(stmt)
+        await session.commit()
+
+    resp = await client.get("/api/routes/search/stale-incidents?stale_hours=24")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["total"] >= 1
+    ids = [item["id"] for item in body["items"]]
+    assert inc.id in ids, "Stale incident should appear in stale-incidents results"
+
+
+@pytest.mark.skipif(
+    "sqlite" in os.environ.get("TEST_DATABASE_URL", "sqlite"),
+    reason="Stale-incidents uses PostgreSQL INTERVAL syntax not supported on SQLite",
+)
+@pytest.mark.asyncio
+async def test_stale_incidents_excludes_recent(client: AsyncClient):
+    """GET /search/stale-incidents does NOT return recently updated incidents."""
+    # Seed a recent incident
+    seed = await _seed_incident(title="Recent incident")
+
+    resp = await client.get("/api/routes/search/stale-incidents?stale_hours=24")
+    assert resp.status_code == 200
+    body = resp.json()
+
+    # Our incident was just created, so it should NOT be considered stale
+    if body["total"] > 0:
+        recent_ids = [item["id"] for item in body["items"]]
+        assert seed["incident_id"] not in recent_ids, (
+            "Recently created incident should NOT appear in stale results"
+        )
+
+
+@pytest.mark.skipif(
+    "sqlite" in os.environ.get("TEST_DATABASE_URL", "sqlite"),
+    reason="Stale-incidents uses PostgreSQL INTERVAL syntax not supported on SQLite",
+)
+@pytest.mark.asyncio
+async def test_stale_incidents_response_shape(client: AsyncClient):
+    """GET /search/stale-incidents has expected response fields."""
+    # Create a stale incident
+    async with async_session() as session:
+        from datetime import timedelta
+        from sqlalchemy import update
+
+        inc = Incident(
+            title="Shape test incident",
+            severity="low",
+            status="open",
+        )
+        session.add(inc)
+        await session.flush()
+        await session.refresh(inc)
+
+        old_time = datetime.now(timezone.utc) - timedelta(hours=48)
+        stmt = update(Incident).where(Incident.id == inc.id).values(
+            updated_at=old_time
+        )
+        await session.execute(stmt)
+        await session.commit()
+
+    resp = await client.get("/api/routes/search/stale-incidents?stale_hours=24")
+    assert resp.status_code == 200
+    body = resp.json()
+
+    assert "items" in body
+    assert "total" in body
+    assert "limit" in body
+    assert "offset" in body
+    assert "stale_hours" in body
+    assert body["stale_hours"] == 24
+
+    if body["total"] > 0:
+        item = body["items"][0]
+        assert "id" in item
+        assert "title" in item
+        assert "status" in item
+        assert "severity" in item
+        assert "updated_at" in item
+        assert "created_at" in item

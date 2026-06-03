@@ -262,6 +262,62 @@ async def test_authenticated_can_access_all_routes(real_auth_client):
     assert resp.status_code == 200
 
 
+# ── PATCH /auth/me (profile update) tests ────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_update_me_display_name(real_auth_client):
+    """PATCH /auth/me updates the display_name."""
+    client, headers = real_auth_client
+
+    resp = await client.patch(
+        "/api/routes/auth/me",
+        json={"display_name": "Updated Analyst"},
+        headers=headers,
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["display_name"] == "Updated Analyst"
+    assert body["id"] is not None
+    assert body["email"] is not None
+    assert body["role"] is not None
+    assert "permissions" in body
+    assert "incidents:read" in body["permissions"]
+
+
+@pytest.mark.asyncio
+async def test_update_me_empty_body(real_auth_client):
+    """PATCH /auth/me with empty body returns current profile unchanged."""
+    client, headers = real_auth_client
+
+    # Get current profile first
+    profile_before = await client.get("/api/routes/auth/me", headers=headers)
+    assert profile_before.status_code == 200
+    original_name = profile_before.json()["display_name"]
+
+    # Send empty body
+    resp = await client.patch(
+        "/api/routes/auth/me",
+        json={},
+        headers=headers,
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["display_name"] == original_name  # Unchanged
+
+
+@pytest.mark.asyncio
+async def test_update_me_requires_auth(real_auth_client):
+    """PATCH /auth/me without token returns 401."""
+    client, _ = real_auth_client
+
+    resp = await client.patch(
+        "/api/routes/auth/me",
+        json={"display_name": "Hacker"},
+    )
+    assert resp.status_code == 401
+
+
 # ── Health is public ──────────────────────────────────────────────────
 
 

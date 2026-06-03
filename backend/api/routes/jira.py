@@ -16,7 +16,6 @@ from schemas.jira import JiraLinkRequest, JiraLinkResponse, JiraStatusResponse
 from services.auth.dependencies import get_current_user, require_role
 from services.audit.service import AuditService
 from services.jira_service import create_jira_issue, link_issue_to_incident
-from services.websocket.manager import manager
 
 logger = logging.getLogger(__name__)
 
@@ -69,17 +68,6 @@ async def link_incident_to_jira(
     )
 
     await db.commit()
-
-    # ── WebSocket broadcast ──────────────────────────────────────────
-    try:
-        await manager.broadcast({
-            "event": "jira.issue.linked",
-            "incident_id": payload.incident_id,
-            "jira_issue_key": result["jira_issue_key"],
-            "jira_issue_url": result["jira_issue_url"],
-        })
-    except Exception:
-        logger.exception("WebSocket broadcast failed for jira.issue.linked")
 
     return JiraLinkResponse(
         incident_id=payload.incident_id,

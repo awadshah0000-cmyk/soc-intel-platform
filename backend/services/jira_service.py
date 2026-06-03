@@ -39,7 +39,7 @@ async def create_jira_issue(
     db: AsyncSession,
     incident_id: str,
     project_key: str | None = None,
-    issue_type: str = "task",
+    issue_type: str | None = None,
 ) -> dict:
     """Create a Jira issue from an incident and store the link on the Incident row.
 
@@ -87,7 +87,7 @@ async def create_jira_issue(
             project_key=project_key or settings.jira_default_project_key,
             summary=f"[SOC] {incident.title[:200]}",
             description=description,
-            issue_type=issue_type,
+            issue_type=issue_type or settings.jira_default_issue_type,
             priority_name=priority,
             labels=labels,
         )

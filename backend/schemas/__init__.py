@@ -46,6 +46,15 @@ from schemas.escalation import (
     EscalationRuleUpdate,
     IncidentEscalationStatus,
 )
+from schemas.soar import (
+    SOARActionCreate,
+    SOARActionListResponse,
+    SOARActionLogListResponse,
+    SOARActionLogResponse,
+    SOARActionResponse,
+    SOARActionTestResult,
+    SOARActionUpdate,
+)
 
 __all__ = [
     "AlertCreate",
@@ -99,4 +108,11 @@ __all__ = [
     "EscalationRuleResponse",
     "EscalationRuleUpdate",
     "IncidentEscalationStatus",
+    "SOARActionCreate",
+    "SOARActionListResponse",
+    "SOARActionLogListResponse",
+    "SOARActionLogResponse",
+    "SOARActionResponse",
+    "SOARActionTestResult",
+    "SOARActionUpdate",
 ]

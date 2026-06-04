@@ -18,6 +18,7 @@ from api.routes.escalation import router as escalation_router
 from api.routes.analytics import router as analytics_router
 from api.routes.assignment import router as assignment_router
 from api.routes.jira import router as jira_router
+from api.routes.soar import router as soar_router
 
 __all__ = [
     "activity_router",
@@ -33,6 +34,7 @@ __all__ = [
     "ingest_router",
     "investigation_router",
     "jira_router",
+    "soar_router",
     "realtime_router",
     "search_router",
     "timeline_router",

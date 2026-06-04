@@ -31,6 +31,7 @@ from api import (
     realtime_router,
     search_router,
     sla_router,
+    soar_router,
     timeline_router,
 )
 from core.config import settings
@@ -163,6 +164,7 @@ app.include_router(realtime_router)
 app.include_router(search_router)
 app.include_router(escalation_router)
 app.include_router(sla_router)
+app.include_router(soar_router)
 app.include_router(timeline_router)
 
 

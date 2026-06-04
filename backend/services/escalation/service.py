@@ -5,6 +5,7 @@ Handles:
 * Escalation hierarchy: analyst → manager → admin
 * Duplicate escalation prevention
 * Association with SLA breach events via timeline metadata
+* Dispatching SOAR webhook actions on escalation events
 """
 
 from __future__ import annotations
@@ -30,6 +31,64 @@ logger = logging.getLogger(__name__)
 def _utcnow() -> datetime:
     """Return the current UTC time as an aware datetime."""
     return datetime.now(timezone.utc)
+
+
+# ── SOAR dispatch helper ────────────────────────────────────────────
+
+
+async def _dispatch_soar_for_escalation(
+    db: AsyncSession,
+    incident: Incident,
+    escalation_level: int,
+    escalation_reason: str,
+    rule_name: str | None = None,
+) -> None:
+    """Dispatch SOAR actions for an escalation event.
+
+    Uses the same database session so escalation events and SOAR logs
+    are committed together.  SOAR actions are dispatched synchronously
+    here — for asynchronous dispatch at scale, a message queue should
+    be introduced behind the dispatcher.
+    """
+    try:
+        from services.soar.dispatcher import SOARActionDispatcher
+
+        trigger_event = f"escalation.level_{escalation_level}"
+        dispatcher = SOARActionDispatcher()
+        await dispatcher.evaluate_and_dispatch(
+            db,
+            trigger_event=trigger_event,
+            incident_id=incident.id,
+            context={
+                "incident": {
+                    "id": incident.id,
+                    "title": incident.title or "",
+                    "description": incident.description or "",
+                    "severity": incident.severity or "",
+                    "status": incident.status or "",
+                    "confidence_score": incident.confidence_score or 0,
+                    "assigned_to": incident.assigned_to or "",
+                    "entities": [],
+                    "ioc_verdict": "",
+                    "url": "",
+                },
+                "escalation": {
+                    "level": escalation_level,
+                    "reason": escalation_reason,
+                    "rule_name": rule_name or "",
+                },
+                "analyst": {
+                    "id": "system",
+                    "email": "",
+                    "display_name": "System (Automated Escalation)",
+                },
+            },
+        )
+    except Exception:
+        logger.exception(
+            "SOAR dispatch failed for escalation level=%d incident=%s",
+            escalation_level, incident.id,
+        )
 
 
 class EscalationService:
@@ -105,6 +164,15 @@ class EscalationService:
         logger.info(
             "Escalation triggered: incident=%s level=%d from=%s to=%s rule=%s",
             incident.id, target_level, from_role, to_role, target_rule.name,
+        )
+
+        # ── SOAR dispatch ─────────────────────────────────────────────
+        await _dispatch_soar_for_escalation(
+            db=db,
+            incident=incident,
+            escalation_level=target_level,
+            escalation_reason=event.reason,
+            rule_name=target_rule.name,
         )
 
         await db.flush()

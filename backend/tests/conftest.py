@@ -117,6 +117,7 @@ async def _setup_db():
     from models.sla_breach import SLABreach  # noqa: F401
     from models.escalation_rule import EscalationRule  # noqa: F401
     from models.escalation_event import EscalationEvent  # noqa: F401
+    from models.soar_action import SOARAction, SOARActionLog  # noqa: F401
 
     await init_db()
     yield
@@ -126,7 +127,7 @@ async def _setup_db():
 
     # Foreign-key-safe deletion order (leaf tables first)
     async with engine.begin() as conn:
-        for table in [TimelineEvent, Attachment, Comment, EscalationEvent, EscalationRule, SLABreach, SLAPolicy, IOCResult, AlertEntityMap, Decision, EnrichedAlert,
+        for table in [SOARActionLog, SOARAction, TimelineEvent, Attachment, Comment, EscalationEvent, EscalationRule, SLABreach, SLAPolicy, IOCResult, AlertEntityMap, Decision, EnrichedAlert,
                       IncidentSummary, Alert, Incident, Entity, DLQEntry,
                       AuditLog, NotificationLog, User]:
             await conn.execute(table.__table__.delete())

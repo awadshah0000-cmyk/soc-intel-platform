@@ -18,6 +18,7 @@ from models.sla_policy import SLAPolicy
 from models.sla_breach import SLABreach
 from models.escalation_rule import EscalationRule
 from models.escalation_event import EscalationEvent
+from models.soar_action import SOARAction, SOARActionLog
 
 __all__ = [
     "Alert",
@@ -40,5 +41,7 @@ __all__ = [
     "SLABreach",
     "EscalationRule",
     "EscalationEvent",
+    "SOARAction",
+    "SOARActionLog",
 ]
 

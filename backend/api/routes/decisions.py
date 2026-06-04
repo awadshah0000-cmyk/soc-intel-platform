@@ -159,6 +159,85 @@ async def record_decision(
     except Exception:
         logger.exception("Escalation notification failed (best-effort)")
 
+    # ── SOAR dispatch ────────────────────────────────────────────────────
+    import os as _os
+
+    def _build_soar_context() -> dict:
+        """Build the SOAR dispatch context dict from incident and user state."""
+        return {
+            "incident": {
+                "id": incident.id,
+                "title": incident.title,
+                "description": incident.description,
+                "severity": incident.severity,
+                "status": incident.status,
+                "confidence_score": incident.confidence_score,
+                "assigned_to": incident.assigned_to or "",
+                "entities": [],
+                "ioc_verdict": "",
+                "url": "",
+            },
+            "decision": {
+                "action": decision.action,
+                "reason": decision.reason,
+                "analyst_id": _user.id,
+            },
+            "analyst": {
+                "id": _user.id,
+                "email": _user.email,
+                "display_name": _user.display_name or _user.email,
+            },
+        }
+
+    if _os.environ.get("SOC_TESTING") == "true":
+        # Run synchronously in tests to avoid SQLite ``database is locked``
+        try:
+            from services.soar.dispatcher import SOARActionDispatcher
+            from db.session import async_session as _new_session
+            async with _new_session() as soar_session:
+                try:
+                    dispatcher = SOARActionDispatcher()
+                    await dispatcher.evaluate_and_dispatch(
+                        soar_session,
+                        trigger_event=f"decision.{decision.action}",
+                        incident_id=incident.id,
+                        context=_build_soar_context(),
+                    )
+                    await soar_session.commit()
+                except Exception:
+                    await soar_session.rollback()
+                    logger.exception("SOAR dispatch failed for decision %s", decision.action)
+        except Exception:
+            logger.exception("Failed to dispatch SOAR for decision")
+    else:
+        # Fire-and-forget in production
+        try:
+            import asyncio
+            from db.session import async_session as _new_session
+            from services.soar.dispatcher import SOARActionDispatcher
+
+            # Capture shared context at call time (before dispatch)
+            _soar_ctx = _build_soar_context()
+
+            async def _fire_soar():
+                async with _new_session() as soar_session:
+                    try:
+                        dispatcher = SOARActionDispatcher()
+                        await dispatcher.evaluate_and_dispatch(
+                            soar_session,
+                            trigger_event=f"decision.{decision.action}",
+                            incident_id=incident.id,
+                            context=_soar_ctx,
+                        )
+                        await soar_session.commit()
+                    except Exception:
+                        logger.exception("SOAR background dispatch failed for decision %s", decision.action)
+                        await soar_session.rollback()
+
+            asyncio.create_task(_fire_soar())
+        except Exception:
+            logger.exception("Failed to schedule SOAR dispatch for decision")
+
     # ── Record operation metric ────────────────────────────────────────
     if decision.action == "escalate":
         INCIDENT_OPERATIONS_TOTAL.labels(operation="escalated").inc()

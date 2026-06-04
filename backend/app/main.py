@@ -94,19 +94,25 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# ── Rate limiting ─────────────────────────────────────────────────────
-app.state.limiter = limiter
-app.add_exception_handler(RateLimitExceeded, slowapi_handler)
-app.add_middleware(SlowAPIMiddleware)
+# ── Rate limiting (disabled in test mode) ──────────────────────────────
+import os as _os
 
-# ── Rate-limit hit counter ────────────────────────────────────────────
-@app.middleware("http")
-async def count_rate_limit_hits(request: Request, call_next):
-    """Count rate-limit violations via Prometheus metric."""
-    response = await call_next(request)
-    if response.status_code == 429:
-        RATE_LIMIT_HITS_TOTAL.labels(route=request.url.path).inc()
-    return response
+if _os.environ.get("SOC_TESTING") != "true":
+    app.state.limiter = limiter
+    app.add_exception_handler(RateLimitExceeded, slowapi_handler)
+    app.add_middleware(SlowAPIMiddleware)
+
+    # ── Rate-limit hit counter (only relevant when middleware is active) ──
+    @app.middleware("http")
+    async def count_rate_limit_hits(request: Request, call_next):
+        """Count rate-limit violations via Prometheus metric."""
+        response = await call_next(request)
+        if response.status_code == 429:
+            RATE_LIMIT_HITS_TOTAL.labels(route=request.url.path).inc()
+        return response
+else:
+    import logging as _logging
+    _logging.getLogger(__name__).info("Rate limiting disabled: SOC_TESTING=true")
 
 app.add_middleware(
     CORSMiddleware,

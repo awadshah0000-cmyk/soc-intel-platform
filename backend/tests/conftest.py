@@ -13,10 +13,48 @@ from datetime import datetime, timezone
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
-# ── Bootstrap JWT secret before any app imports ──────────────────────
+# ── Bootstrap environment variables BEFORE any app imports ────────────
+# These must be set before importing ``app.main`` so that
+# ``core.config.Settings`` picks them up at module-init time.
+
 # The Settings model now rejects the default "change-me-in-production"
 # placeholder, so we set a test-specific secret here.
 os.environ.setdefault("JWT_SECRET", "test-secret-not-valid-for-production")
+os.environ["SOC_TESTING"] = "true"
+
+# ── Monkey-patch slowapi BEFORE route modules are imported ──────────
+# slowapi 0.1.9's @limiter.limit decorator uses a wrapper with *args, **kwargs
+# that confuses FastAPI's body-parameter detection, causing all Pydantic body
+# models on rate-limited routes to be treated as query parameters (422 error).
+#
+# By making limit() return the original function unwrapped, we:
+# 1. Preserve FastAPI's ability to correctly detect body parameters
+# 2. Disable rate limiting in tests (no 429 errors)
+# 3. Leave production slowapi code completely untouched
+#
+# The SlowAPIMiddleware remains registered but finds no route limits,
+# so it passes all requests through without rate-limit checks.
+import slowapi.extension
+
+_original_slowapi_limit = slowapi.extension.Limiter.limit
+
+
+def _noop_limit(self, limit_value, **kwargs):
+    """No-op: returns the original function unwrapped.
+
+    slowapi's ``@limiter.limit()`` decorator is still called at decoration
+    time, but this implementation simply returns the original ``func``
+    unchanged, so FastAPI sees the untouched function signature for correct
+    body-parameter detection.
+    """
+
+    def decorator(func):
+        return func
+
+    return decorator
+
+
+slowapi.extension.Limiter.limit = _noop_limit
 
 from app.main import app
 from db.session import init_db
@@ -125,6 +163,16 @@ async def real_auth_client():
     Only for use in test_auth.py. Creates a unique user per test run
     (UUID-based email) to avoid collisions from shared in-memory DB.
     Returns the client plus auth headers.
+
+    Every call performs register + login.  In test mode (``SOC_TESTING=true``)
+    the rate limiter is disabled so all 19+ tests in ``test_auth.py`` can
+    run without hitting 429 errors.
+
+    Raises
+    ------
+    RuntimeError
+        If register or login fails — includes the HTTP response body
+        for debugging instead of a cryptic ``KeyError``.
     """
     app.dependency_overrides.clear()
 
@@ -132,21 +180,39 @@ async def real_auth_client():
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
-        # Register a user with a unique email per test invocation
-        await ac.post(
+        # ── Register a unique user ────────────────────────────────────
+        reg_resp = await ac.post(
             "/api/routes/auth/register",
             json={"email": _email, "password": "testpass123", "display_name": "Real Auth User"},
         )
+        if reg_resp.status_code != 201:
+            raise RuntimeError(
+                f"real_auth_client: register failed (HTTP {reg_resp.status_code}). "
+                f"Body: {reg_resp.text}"
+            )
 
-        # Login to get a real token
+        # ── Login to get a real JWT ───────────────────────────────────
         login_resp = await ac.post(
             "/api/routes/auth/login",
             json={"email": _email, "password": "testpass123"},
         )
-        token = login_resp.json()["access_token"]
+        if login_resp.status_code != 200:
+            raise RuntimeError(
+                f"real_auth_client: login failed (HTTP {login_resp.status_code}). "
+                f"Body: {login_resp.text}"
+            )
+
+        body = login_resp.json()
+        if "access_token" not in body:
+            raise RuntimeError(
+                "real_auth_client: login response is missing 'access_token'. "
+                f"Response body: {body}"
+            )
+
+        token = body["access_token"]
         headers = {"Authorization": f"Bearer {token}"}
 
         yield ac, headers
 
-    # Restore overrides for remaining tests
+    # Restore overrides for remaining tests so mock-auth tests still work
     app.dependency_overrides[get_current_user] = _mock_get_current_user

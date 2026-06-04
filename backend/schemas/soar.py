@@ -50,6 +50,60 @@ _BLOCKED_BARE_HOSTNAMES: frozenset = frozenset({
 # ── SSRF validation function (shared between create and update) ────────
 
 
+_ALTERNATE_DECIMAL = re.compile(r"^\d{6,10}$")   # e.g. 2130706433
+_ALTERNATE_HEX = re.compile(r"(^|\.)0[xX]")       # e.g. 0x7f...
+_ALTERNATE_OCTAL_PREFIX = re.compile(r"(^|\.)0\d")  # e.g. 0177... if len>1 and not just "0"
+
+
+def _check_alternate_ip_encodings(host: str) -> None:
+    """Detect and reject non-standard IP address encodings.
+
+    Raises ``ValueError`` with a descriptive message if the host appears
+    to use a decimal, hex, octal, or shortened IP encoding that could
+    bypass standard IP-literal checks.
+    """
+    # Decimal integer encoding: a bare number in the IPv4 range
+    if _ALTERNATE_DECIMAL.match(host):
+        try:
+            val = int(host)
+        except ValueError:
+            pass
+        else:
+            if 0 <= val <= 4294967295:  # 0x00000000 – 0xFFFFFFFF
+                raise ValueError(
+                    f"webhook_url uses decimal IP encoding ({host}), "
+                    f"which is ambiguous — use dotted-decimal notation instead"
+                )
+
+    # Hex component encoding: e.g. 0x7f.0.0.1
+    if _ALTERNATE_HEX.search(host):
+        raise ValueError(
+            f"webhook_url uses hex IP encoding ('{host}') — "
+            f"use standard dotted-decimal notation instead"
+        )
+
+    # Octal component encoding: e.g. 0177.0.0.1
+    if _ALTERNATE_OCTAL_PREFIX.search(host):
+        parts = host.split(".")
+        # Check that at least one part has a leading zero and is not just "0"
+        for part in parts:
+            if len(part) > 1 and part.startswith("0") and part[1:].isdigit():
+                raise ValueError(
+                    f"webhook_url uses octal IP encoding ('{host}') — "
+                    f"use standard dotted-decimal notation instead"
+                )
+
+    # Shortened dotted form: fewer than 4 octets (e.g. 127.1 → 127.0.0.1)
+    parts = host.split(".")
+    if 2 <= len(parts) <= 3:
+        all_digits = all(p.isdigit() for p in parts)
+        if all_digits:
+            raise ValueError(
+                f"webhook_url uses shortened IP encoding ('{host}') — "
+                f"use full dotted-decimal notation instead"
+            )
+
+
 def _validate_webhook_url(url: str) -> str:
     """Validate a webhook URL: scheme, format, and SSRF blocklist.
 
@@ -81,6 +135,17 @@ def _validate_webhook_url(url: str) -> str:
             raise ValueError(
                 f"webhook_url targets a blocked internal address: {host}"
             )
+
+    # ── Alternate IP encoding detection ────────────────────────────────
+    # Some libraries and operating systems accept non-standard IP formats
+    # that are not recognised by ``ipaddress.ip_address()``:
+    #   * Decimal integer:  ``2130706433`` → ``127.0.0.1``
+    #   * Hex components:  ``0x7f.0.0.1`` → ``127.0.0.1``
+    #   * Octal components: ``0177.0.0.1`` → ``127.0.0.1``
+    #   * Shortened dotted: ``127.1``      → ``127.0.0.1``
+    # These formats bypass the standard IP-literal check and would be
+    # treated as hostnames, so we reject them explicitly.
+    _check_alternate_ip_encodings(host)
 
     # ── IP address validation (block non-global IPs) ──────────────────────
     # This catches loopback (127.0.0.0/8, ::1), RFC 1918 private ranges,

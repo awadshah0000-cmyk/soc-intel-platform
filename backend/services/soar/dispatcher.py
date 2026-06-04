@@ -17,10 +17,13 @@ without blocking on external HTTP calls.
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import logging
+import socket
 import time
 import random
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 from sqlalchemy import select
@@ -43,6 +46,221 @@ logger = logging.getLogger(__name__)
 
 SOAR_DISPATCHES_TOTAL: dict[str, int] = {}
 SOAR_FAILURES_TOTAL: dict[str, int] = {}
+
+
+# ── Runtime destination validation (DNS rebinding protection) ───────────
+
+
+async def _resolve_and_validate_destination(url: str) -> str:
+    """Resolve the URL's hostname and validate that all resolved IP addresses
+    are globally routable.
+
+    This is called **at dispatch time** (not at schema-creation time) to
+    guard against DNS rebinding attacks — a hostname that resolved to a
+    public IP when the action was created may later resolve to an internal
+    IP when the webhook is dispatched.
+
+    Returns:
+        The first globally-routable resolved IP address, which callers can
+        use to establish an IP-direct connection and eliminate the DNS
+        TOCTOU race between validation and the actual HTTP request.
+
+    Raises:
+        ``ValueError`` if the host cannot be resolved or any resolved IP
+        is not globally routable.
+    """
+    parsed = urlparse(url)
+    host = parsed.hostname
+    if not host:
+        raise ValueError("No host in URL")
+
+    try:
+        loop = asyncio.get_running_loop()
+        addrinfo = await loop.getaddrinfo(host, None)
+    except socket.gaierror as e:
+        raise ValueError(f"Could not resolve hostname '{host}': {e}")
+    except OSError as e:
+        raise ValueError(f"DNS resolution failed for '{host}': {e}")
+
+    resolved_ips: list[str] = []
+    blocked_ips: list[str] = []
+
+    for family, _type, _proto, _canonname, sockaddr in addrinfo:
+        ip = sockaddr[0]
+        resolved_ips.append(ip)
+
+        try:
+            addr = ipaddress.ip_address(ip)
+        except ValueError:
+            # Not a valid IP address — skip (shouldn't happen)
+            continue
+
+        if not addr.is_global:
+            blocked_ips.append(ip)
+
+    if blocked_ips:
+        logger.warning(
+            "SOAR destination validation blocked: url=%s host=%s "
+            "resolved=%s blocked=%s",
+            url, host, resolved_ips, blocked_ips,
+        )
+        raise ValueError(
+            f"Destination resolves to non-internet-routable IP(s): "
+            f"{', '.join(blocked_ips)} (hostname: {host})"
+        )
+
+    if not resolved_ips:
+        raise ValueError(f"Could not resolve any IP address for hostname '{host}'")
+
+    first_global_ip = resolved_ips[0]
+    logger.debug(
+        "SOAR destination validation passed: url=%s host=%s resolved=%s using=%s",
+        url, host, resolved_ips, first_global_ip,
+    )
+    return first_global_ip
+
+
+# ── Custom httpx transport: IP-direct connection ───────────────────────
+#
+# ``_IPDirectTransport`` is an ``httpx.AsyncHTTPTransport`` subclass that
+# maps hostnames to pre-resolved IP addresses.  When ``handle_async_request``
+# receives a request whose hostname is in its mapping, it rewrites the URL
+# to use the resolved IP and passes the original hostname via:
+#   * ``Host`` header  — so the upstream server knows which virtual host
+#   * ``sni_hostname`` extension — so httpcore uses the original hostname
+#     for TLS SNI and certificate verification
+#
+# This eliminates the DNS TOCTOU race entirely because the IP is resolved
+# and validated once, then used directly for the TCP connection — httpx
+# never resolves the hostname again.
+
+
+class _IPDirectTransport(httpx.AsyncHTTPTransport):
+    """AsyncHTTPTransport that connects to pre-resolved IPs instead of
+    resolving hostnames at connection time, eliminating the DNS TOCTOU race.
+
+    Args:
+        hostname: The original hostname (e.g. ``"example.com"``).
+        resolved_ip: The validated, globally-routable IP address.
+        **kwargs: Additional arguments forwarded to ``AsyncHTTPTransport``.
+    """
+
+    def __init__(self, hostname: str, resolved_ip: str, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        # Internal mapping of hostname → resolved IP
+        self._ip_map: dict[str, str] = {hostname: resolved_ip}
+
+    def add_mapping(self, hostname: str, resolved_ip: str) -> None:
+        """Register a hostname→IP mapping for a redirect target.
+
+        Called by the redirect validator hook when a redirect target is
+        validated, so that the follow-up request also uses IP-direct
+        connection.
+        """
+        self._ip_map[hostname] = resolved_ip
+
+    async def handle_async_request(
+        self,
+        request: httpx.Request,
+    ) -> httpx.Response:
+        original_host = request.url.host
+
+        if original_host in self._ip_map:
+            resolved_ip = self._ip_map[original_host]
+
+            # Rewrite the URL to use the IP directly — no hostname
+            # resolution needed by httpcore.
+            # Preserve the explicit port if one was set.
+            new_url = request.url.copy_with(
+                host=resolved_ip,
+                port=request.url.port,
+            )
+
+            # Preserve the original hostname for HTTP/1.1 Host header;
+            # include the port if it is non-standard.
+            headers = dict(request.headers)
+            port = request.url.port
+            if port and port not in (80, 443):
+                headers["Host"] = f"{original_host}:{port}"
+            else:
+                headers["Host"] = original_host
+
+            # Preserve existing extensions and inject sni_hostname so
+            # httpcore uses the original hostname for TLS SNI and
+            # certificate verification.
+            extensions = dict(request.extensions) if request.extensions else {}
+            extensions["sni_hostname"] = original_host
+
+            new_request = httpx.Request(
+                method=request.method,
+                url=new_url,
+                headers=headers,
+                content=request.content,
+                extensions=extensions,
+            )
+            return await super().handle_async_request(new_request)
+
+        return await super().handle_async_request(request)
+
+
+# ── Redirect validation hook for httpx ──────────────────────────────────
+#
+# This hook is attached to every ``httpx.AsyncClient`` used by the
+# dispatcher.  It fires on **every** response received by the client,
+# including intermediate redirect responses.  When the response is a
+# redirect, we resolve and validate the target URL before allowing
+# ``httpx`` to follow it.
+#
+# If validation fails, the hook raises ``ValueError``, which propagates
+# through ``client.request()`` and is caught by the dispatch error
+# handlers — the redirect is **not** followed.
+#
+# If validation succeeds AND a transport is provided, the hook registers
+# the redirect target's hostname→IP mapping so the follow-up connection
+# also uses IP-direct addressing (eliminating the TOCTOU race for every
+# hop in a redirect chain).
+
+
+def _make_redirect_validator(transport: _IPDirectTransport | None = None):
+    """Return an async ``response`` hook that validates redirect targets.
+
+    Args:
+        transport: Optional ``_IPDirectTransport`` to register redirect
+            target mappings for TOCTOU-free follow-up connections.
+
+    Usage::
+
+        async with httpx.AsyncClient(
+            event_hooks={"response": [_make_redirect_validator(transport)]},
+        ) as client:
+            ...
+    """
+    async def _validate_redirect_hook(response: httpx.Response) -> None:
+        # ``next_request`` is populated by httpx when the response is
+        # a redirect (301, 302, 303, 307, 308) AND ``follow_redirects``
+        # is enabled.
+        if response.next_request is None:
+            return
+
+        target_url = str(response.next_request.url)
+        logger.debug(
+            "SOAR redirect validation: target=%s via status=%d",
+            target_url, response.status_code,
+        )
+
+        # Resolve, validate, and get the resolved IP — raises ValueError
+        # if the redirect target is internal (SSRF blocked).
+        resolved_ip = await _resolve_and_validate_destination(target_url)
+
+        # Register the mapping so the follow-up request uses IP-direct
+        # connection (eliminates TOCTOU race for this redirect hop).
+        if transport is not None:
+            parsed = urlparse(target_url)
+            host = parsed.hostname
+            if host:
+                transport.add_mapping(host, resolved_ip)
+
+    return _validate_redirect_hook
 
 
 class SOARActionDispatcher:
@@ -132,6 +350,31 @@ class SOARActionDispatcher:
         payload = render_template(action.template, test_context)
         final_headers = dict(action.headers) if action.headers else {}
 
+        # ── Runtime destination validation + IP-direct transport ───
+        # ``_resolve_and_validate_destination`` returns the resolved IP so
+        # we can connect directly without httpx resolving the hostname
+        # again (eliminates the DNS TOCTOU race).
+        try:
+            resolved_ip = await _resolve_and_validate_destination(action.webhook_url)
+        except ValueError as e:
+            return {
+                "success": False,
+                "response_status": None,
+                "response_body": None,
+                "error_message": str(e),
+                "duration_ms": 0,
+                "request_preview": {
+                    "url": action.webhook_url,
+                    "method": action.http_method,
+                    "headers": scrub_sensitive_headers(final_headers),
+                    "body": payload,
+                },
+            }
+
+        # Build the transport once and share with the redirect hook
+        webhook_host = urlparse(action.webhook_url).hostname or ""
+        transport = _IPDirectTransport(webhook_host, resolved_ip)
+
         start_ms = int(time.monotonic() * 1000)
         error: str | None = None
         response_status: int | None = None
@@ -139,8 +382,10 @@ class SOARActionDispatcher:
 
         try:
             async with httpx.AsyncClient(
+                transport=transport,
                 timeout=action.timeout_seconds,
                 follow_redirects=True,
+                event_hooks={"response": [_make_redirect_validator(transport)]},
             ) as client:
                 resp = await client.request(
                     method=action.http_method,
@@ -218,6 +463,50 @@ class SOARActionDispatcher:
         payload = render_template(action.template, exec_context)
         final_headers = dict(action.headers) if action.headers else {}
 
+        # ── Runtime destination validation + IP-direct transport ───
+        # ``_resolve_and_validate_destination`` returns the resolved IP so
+        # we can connect directly without httpx resolving the hostname
+        # again (eliminates the DNS TOCTOU race).
+        try:
+            resolved_ip = await _resolve_and_validate_destination(action.webhook_url)
+        except ValueError as e:
+            error_msg = str(e)
+            logger.warning(
+                "SOAR dispatch blocked: action=%s url=%s error=%s",
+                action_name, action.webhook_url, error_msg,
+            )
+            # Create a log entry for the blocked attempt
+            log_entry = SOARActionLog(
+                action_id=action.id,
+                incident_id=incident_id,
+                trigger_event=trigger_event,
+                webhook_url=action.webhook_url,
+                http_method=action.http_method,
+                request_headers=scrub_sensitive_headers(dict(action.headers) if action.headers else {}),
+                request_body=payload,
+                attempt_number=1,
+                success=False,
+                error_message=error_msg,
+            )
+            db.add(log_entry)
+            await db.flush()
+
+            # Update failure metrics
+            trigger_key = trigger_event
+            SOAR_DISPATCHES_TOTAL[trigger_key] = SOAR_DISPATCHES_TOTAL.get(trigger_key, 0) + 1
+            SOAR_FAILURES_TOTAL[trigger_key] = SOAR_FAILURES_TOTAL.get(trigger_key, 0) + 1
+
+            return {
+                "action_name": action_name,
+                "action_id": action.id,
+                "trigger_event": trigger_event,
+                "success": False,
+                "attempts": 1,
+                "error": error_msg,
+            }
+
+        webhook_host = urlparse(action.webhook_url).hostname or ""
+
         log_entry = SOARActionLog(
             action_id=action.id,
             incident_id=incident_id,
@@ -241,7 +530,42 @@ class SOARActionDispatcher:
         total_duration_ms = 0
 
         for attempt in range(1, max_retries + 2):  # +1 for the initial attempt
+            # ── Re-validate destination before EVERY attempt ─────────
+            # This prevents DNS rebinding during the retry window:
+            # an attacker could change the DNS record between the
+            # initial validation and a delayed retry.
             if attempt > 1:
+                try:
+                    # Re-resolve and validate; update ``resolved_ip`` so
+                    # the fresh transport created below uses the new IP.
+                    resolved_ip = await _resolve_and_validate_destination(action.webhook_url)
+                except ValueError as e:
+                    error_msg = str(e)
+                    logger.warning(
+                        "SOAR retry blocked by destination validation: "
+                        "action=%s url=%s attempt=%d error=%s",
+                        action_name, action.webhook_url, attempt, error_msg,
+                    )
+                    # Create a log entry for this blocked retry
+                    log_entry = SOARActionLog(
+                        action_id=action.id,
+                        incident_id=incident_id,
+                        trigger_event=trigger_event,
+                        webhook_url=action.webhook_url,
+                        http_method=action.http_method,
+                        request_headers=scrub_sensitive_headers(final_headers),
+                        request_body=payload,
+                        attempt_number=attempt,
+                        success=False,
+                        error_message=error_msg,
+                    )
+                    db.add(log_entry)
+                    await db.flush()
+                    last_error = error_msg
+                    overall_success = False
+                    # Abort remaining retries
+                    break
+
                 # Create a new log entry for the retry
                 log_entry = SOARActionLog(
                     action_id=action.id,
@@ -256,11 +580,19 @@ class SOARActionDispatcher:
                 db.add(log_entry)
                 await db.flush()
 
+            # Create a fresh IP-direct transport for this attempt.
+            # We cannot reuse a transport across retries because httpx
+            # closes the transport's connection pool when the client
+            # context manager exits.
+            attempt_transport = _IPDirectTransport(webhook_host, resolved_ip)
+
             start_ms = int(time.monotonic() * 1000)
             try:
                 async with httpx.AsyncClient(
+                    transport=attempt_transport,
                     timeout=action.timeout_seconds,
                     follow_redirects=True,
+                    event_hooks={"response": [_make_redirect_validator(attempt_transport)]},
                 ) as client:
                     resp = await client.request(
                         method=action.http_method,
